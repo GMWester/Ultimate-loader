@@ -42,6 +42,7 @@ public final class Report {
     private final Host host;
     private final List<Entry> entries = new ArrayList<>();
     private final List<String> remarks = new ArrayList<>();
+    private boolean forecast;
 
     public Report(String version, Host host) {
         this.version = version;
@@ -57,6 +58,11 @@ public final class Report {
         remarks.add(text);
     }
 
+    /** Marks this as what is expected to happen, as opposed to what did. */
+    public void setForecast() {
+        forecast = true;
+    }
+
     public List<Entry> entries() {
         return entries;
     }
@@ -65,6 +71,7 @@ public final class Report {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("format", FORMAT);
         root.put("version", version);
+        root.put("forecast", forecast);
         Map<String, Object> on = new LinkedHashMap<>();
         on.put("game", host.game.toString());
         on.put("loader", host.loader.title);

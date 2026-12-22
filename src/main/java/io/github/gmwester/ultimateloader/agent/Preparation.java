@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Properties;
 
 /** Everything that happens between the player pressing play and the game starting. */
-final class Preparation {
+public final class Preparation {
     private static final String[] SETTINGS = {"fabric.modsFolder", "loader.modsDir", FolderRedirect.MODS, FolderRedirect.ROOT};
 
     private final Properties system;
@@ -51,14 +51,10 @@ final class Preparation {
 
     private void prepare(Host host) throws IOException {
         ModsFolder source = new ModsFolder(host);
-        List<ModFile> files = new ArrayList<>();
-        for (Path path : source.files()) {
-            files.add(ModReader.read(path));
-        }
         Path root = host.gameDir.toAbsolutePath().resolve(".ultimate-loader");
         Path folder = ModsFolder.empty(root);
         Report report = new Report(Main.version(), host);
-        for (Decision decision : Planner.plan(host, files)) {
+        for (Decision decision : Planner.plan(host, read(source))) {
             if (decision.route() == Route.NATIVE) {
                 ModsFolder.place(decision.file().path(), source.placeFor(decision.file().path(), folder));
                 report.add(entry(decision, Status.NATIVE, Collections.<String>emptyList()));
@@ -72,6 +68,26 @@ final class Preparation {
         system.setProperty("loader.modsDir", folder.toString());
         system.setProperty(FolderRedirect.MODS, folder.toString());
         system.setProperty(FolderRedirect.ROOT, folder.getParent().toString());
+    }
+
+    /** What would happen to each mod, going by what they say about themselves. Changes nothing. */
+    public static Report forecast(Host host) throws IOException {
+        Report report = new Report(Main.version(), host);
+        report.setForecast();
+        for (Decision decision : Planner.plan(host, read(new ModsFolder(host)))) {
+            Status status = decision.route() == Route.NATIVE ? Status.NATIVE : decision.route() == Route.TRANSLATE ? Status.TRANSLATED : Status.SKIPPED;
+            report.add(entry(decision, status, decision.reason().isEmpty() ? Collections.<String>emptyList()
+                    : Collections.singletonList(decision.reason())));
+        }
+        return report;
+    }
+
+    private static List<ModFile> read(ModsFolder source) throws IOException {
+        List<ModFile> files = new ArrayList<>();
+        for (Path path : source.files()) {
+            files.add(ModReader.read(path));
+        }
+        return files;
     }
 
     private static Report.Entry entry(Decision decision, Status status, List<String> notes) {
