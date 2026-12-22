@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ *  Ultimate Launcher - Minecraft Launcher
+ *  Copyright (C) 2026 Ultimate Launcher Contributors
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation, version 3.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include <QTest>
+
+#include <minecraft/UltimateLoader.h>
+#include <minecraft/UltimateLoaderReport.h>
+
+class UltimateLoaderTest : public QObject {
+    Q_OBJECT
+
+   private slots:
+    void baseIsChosenFromWhatExists_data()
+    {
+        QTest::addColumn<QString>("game");
+        QTest::addColumn<QSet<ModLoaderType>>("available");
+        QTest::addColumn<QString>("expected");
+
+        const QSet<ModLoaderType> everything{ ModLoaderType::NeoForge, ModLoaderType::Forge, ModLoaderType::Fabric, ModLoaderType::Quilt };
+        QTest::newRow("newest") << "26.4.1" << everything << "neoforge";
+        QTest::newRow("1.21.1") << "1.21.1" << everything << "neoforge";
+        // NeoForge was still finding its feet on 1.20.1, and mods for that version are made for Forge.
+        QTest::newRow("1.20.1") << "1.20.1" << everything << "forge";
+        QTest::newRow("1.16.5") << "1.16.5" << QSet<ModLoaderType>{ ModLoaderType::Forge, ModLoaderType::Fabric, ModLoaderType::Quilt } << "forge";
+        QTest::newRow("1.12.2") << "1.12.2" << QSet<ModLoaderType>{ ModLoaderType::Forge, ModLoaderType::LiteLoader } << "forge";
+        QTest::newRow("no forge family") << "1.20.3" << QSet<ModLoaderType>{ ModLoaderType::Fabric, ModLoaderType::Quilt } << "fabric";
+        QTest::newRow("only neoforge") << "1.20.1" << QSet<ModLoaderType>{ ModLoaderType::NeoForge } << "neoforge";
+        QTest::newRow("nothing") << "1.0" << QSet<ModLoaderType>{} << "";
+    }
+
+    void baseIsChosenFromWhatExists()
+    {
+        QFETCH(QString, game);
+        QFETCH(QSet<ModLoaderType>, available);
+        QFETCH(QString, expected);
+        const auto base = UltimateLoader::chooseBase(game, available);
+        QCOMPARE(base.isValid() ? base.toString() : QString(), expected);
+    }
+
+    void agentIsToldWhatIsStarting()
+    {
+        QCOMPARE(UltimateLoader::agentArgument("1.21.1", ModLoaderType::NeoForge, "21.1.268"),
+                 QString("game=1.21.1,loader=neoforge,loaderVersion=21.1.268,side=client"));
+        QCOMPARE(UltimateLoader::agentArgument("1.16.5", ModLoaderType::Fabric, "0.19.5"),
+                 QString("game=1.16.5,loader=fabric,loaderVersion=0.19.5,side=client"));
+        QCOMPARE(UltimateLoader::agentArgument("1.0", ModLoaderType::invalid(), ""), QString("game=1.0,side=client"));
+    }
+
+    void reportIsReadByFileName()
+    {
+        const QByteArray json = R"({"format":1,"version":"0.1.0","host":{"game":"1.21.1","loader":"NeoForge"},"remarks":["No connection."],
+            "mods":[{"file":"alt\u00e9.jar","size":20,"id":"old","name":"Old Mod","loader":"Fabric","madeFor":"1.16.5","status":"partial","notes":["The map is off."]},
+                    {"file":"new.jar","size":5,"status":"native","notes":[]},{"file":"odd.jar","size":5,"status":"something new","notes":[]}]})";
+        const auto report = UltimateLoaderReport::parse(json);
+        QVERIFY(report.isValid());
+        QCOMPARE(report.remarks(), QStringList{ "No connection." });
+        const auto* old = report.find(QString::fromUtf8("alté.jar"), 20);
+        QVERIFY(old != nullptr);
+        QVERIFY(old->status == UltimateLoaderReport::Status::Partial);
+        QCOMPARE(old->notes, QStringList{ "The map is off." });
+        QCOMPARE(old->madeFor, QString("Fabric 1.16.5"));
+        QVERIFY(report.find("new.jar", 5)->status == UltimateLoaderReport::Status::Native);
+        QVERIFY(report.find("odd.jar", 5) == nullptr);
+    }
+
+    void reportAboutAnotherFileOfTheSameNameIsIgnored()
+    {
+        const auto report = UltimateLoaderReport::parse(R"({"format":1,"mods":[{"file":"a.jar","size":20,"status":"native","notes":[]}]})");
+        QVERIFY(report.find("a.jar", 20) != nullptr);
+        QVERIFY(report.find("a.jar", 21) == nullptr);
+        QVERIFY(report.find("b.jar", 20) == nullptr);
+    }
+
+    void unreadableReportsAreNotReports()
+    {
+        QVERIFY(!UltimateLoaderReport::parse("").isValid());
+        QVERIFY(!UltimateLoaderReport::parse("not json").isValid());
+        QVERIFY(!UltimateLoaderReport::parse("[]").isValid());
+        QVERIFY(!UltimateLoaderReport::parse(R"({"format":99,"mods":[]})").isValid());
+    }
+};
+
+QTEST_GUILESS_MAIN(UltimateLoaderTest)
+
+#include "UltimateLoader_test.moc"

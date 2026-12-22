@@ -527,6 +527,7 @@ add_subdirectory(libraries/libnbtplusplus)
 
 add_subdirectory(libraries/launcher) # java based launcher part for Minecraft
 add_subdirectory(libraries/javacheck) # java compatibility checker
+add_subdirectory(libraries/ultimateloader) # the mod loader this launcher ships
 
 add_subdirectory(libraries/rainbow) # Qt extension for colors
 add_subdirectory(libraries/LocalPeer) # fork of a library from Qt solutions

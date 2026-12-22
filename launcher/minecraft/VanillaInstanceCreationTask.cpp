@@ -5,6 +5,7 @@
 #include "FileSystem.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 #include "settings/INISettingsObject.h"
 
 VanillaCreationTask::VanillaCreationTask(BaseVersion::Ptr version, QString loader, BaseVersion::Ptr loaderVersion)
@@ -25,6 +26,10 @@ void VanillaCreationTask::executeTask()
         components->setComponentVersion("net.minecraft", m_version->descriptor(), true);
         if (m_usingLoader) {
             components->setComponentVersion(m_loader, m_loaderVersion->descriptor());
+        }
+        if (m_useUltimateLoader && !UltimateLoader::install(*components)) {
+            emitFailed(tr("Ultimate Loader could not be added to the instance."));
+            return;
         }
 
         m_instance->setName(name());

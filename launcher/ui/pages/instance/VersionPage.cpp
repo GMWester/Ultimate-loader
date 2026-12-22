@@ -68,6 +68,7 @@
 #include "DesktopServices.h"
 #include "icons/IconList.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 #include "minecraft/auth/AccountList.h"
 
 #include "meta/Index.h"
@@ -234,6 +235,7 @@ void VersionPage::updateButtons(int row)
     ui->actionEdit->setEnabled(patch && patch->isCustom());
     ui->actionCustomize->setEnabled(patch && patch->isCustomizable());
     ui->actionRevert->setEnabled(patch && patch->isRevertible());
+    ui->actionUltimate_Loader->setChecked(UltimateLoader::isInstalled(*m_profile));
 }
 
 bool VersionPage::reloadPackProfile()
@@ -431,6 +433,16 @@ void VersionPage::on_actionInstall_Loader_triggered()
 {
     InstallLoaderDialog dialog(m_inst->getPackProfile(), QString(), this);
     dialog.exec();
+    m_container->refreshContainer();
+}
+
+void VersionPage::on_actionUltimate_Loader_triggered(const bool checked)
+{
+    const bool done = checked ? UltimateLoader::install(*m_profile) : UltimateLoader::remove(*m_profile);
+    if (!done) {
+        QMessageBox::critical(this, tr("Error"), tr("The instance could not be changed. The log has the reason."));
+    }
+    updateButtons();
     m_container->refreshContainer();
 }
 

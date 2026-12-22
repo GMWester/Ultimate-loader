@@ -104,6 +104,7 @@
    <addaction name="actionRevert"/>
    <addaction name="separator"/>
    <addaction name="actionInstall_Loader"/>
+   <addaction name="actionUltimate_Loader"/>
    <addaction name="actionAdd_to_Minecraft_jar"/>
    <addaction name="actionReplace_Minecraft_jar"/>
    <addaction name="actionAdd_Agents"/>
@@ -183,6 +184,17 @@
    </property>
    <property name="toolTip">
     <string>Install a mod loader.</string>
+   </property>
+  </action>
+  <action name="actionUltimate_Loader">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Ultimate Loader</string>
+   </property>
+   <property name="toolTip">
+    <string>Run mods made for other loaders and other Minecraft versions, on top of the loader this instance has.</string>
    </property>
   </action>
   <action name="actionAdd_to_Minecraft_jar">

@@ -42,6 +42,8 @@
 #include "FileSystem.h"
 #include "launch/LaunchTask.h"
 #include "minecraft/MinecraftInstance.h"
+#include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 
 #if defined(Q_OS_LINUX) && defined(ENABLE_GAMEMODE)
 #include "gamemode_client.h"
@@ -79,6 +81,13 @@ void LauncherPartLaunch::executeTask()
     }
 
     auto* instance = m_parent->instance();
+
+    if (UltimateLoader::isInstalled(*instance->getPackProfile()) && UltimateLoader::jarPath().isEmpty()) {
+        const char* reason = QT_TR_NOOP("The Ultimate Loader file could not be found. Please check your installation.");
+        emit logLine(tr(reason), MessageLevel::Fatal);
+        emitFailed(reason);
+        return;
+    }
 
     QString legacyJarPath;
     if (instance->getLauncher() == "legacy" || instance->shouldApplyOnlineFixes()) {

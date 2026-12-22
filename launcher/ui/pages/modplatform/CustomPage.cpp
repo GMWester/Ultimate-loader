@@ -37,7 +37,10 @@
 #include "ui_CustomPage.h"
 
 #include <QRadioButton>
+#include <QComboBox>
+#include <QLabel>
 #include <QTabBar>
+#include <QVBoxLayout>
 #include <QtAssert>
 #include <utility>
 
@@ -45,6 +48,7 @@
 #include "Filter.h"
 #include "meta/Index.h"
 #include "minecraft/ModLoaderType.h"
+#include "minecraft/UltimateLoader.h"
 #include "minecraft/VanillaInstanceCreationTask.h"
 #include "ui/dialogs/NewInstanceDialog.h"
 
@@ -78,6 +82,21 @@ CustomPage::CustomPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(par
     });
     updateLoaderList();
 
+    // Ultimate Loader needs a loader underneath, and picks a fitting one for the game version unless told otherwise.
+    auto* ultimateLoader = new QRadioButton(UltimateLoader::displayName(), this);
+    ultimateLoader->setIcon(APPLICATION->logo());
+    ultimateLoader->setToolTip(tr("Runs mods made for other loaders and other Minecraft versions."));
+    m_ui->modLoaderLayout->addWidget(ultimateLoader);
+    connect(ultimateLoader, &QRadioButton::toggled, this, [this](const bool toggled) {
+        m_useUltimateLoader = toggled;
+        m_baseRow->setVisible(toggled);
+        if (toggled) {
+            loadBases();
+        } else {
+            suggestCurrent();
+        }
+    });
+
     for (const auto loader : ModLoaderType::all()) {
         const auto componentId = loader.componentId();
         if (!componentId.has_value()) {
@@ -108,6 +127,92 @@ CustomPage::CustomPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(par
     }
 
     connect(m_ui->loaderRefreshBtn, &QPushButton::clicked, this, &CustomPage::loaderRefresh);
+
+    m_baseRow = new QWidget(this);
+    auto* baseLayout = new QVBoxLayout(m_baseRow);
+    baseLayout->setContentsMargins(0, 0, 0, 0);
+    auto* baseLabel = new QLabel(tr("Runs on top of:"), m_baseRow);
+    m_baseChoice = new QComboBox(m_baseRow);
+    m_baseChoice->addItem(tr("Automatic"), QString());
+    for (const auto loader : { ModLoaderType::NeoForge, ModLoaderType::Forge, ModLoaderType::Fabric, ModLoaderType::Quilt }) {
+        const ModLoaderType base(loader);
+        m_baseChoice->addItem(base.displayName(), base.toString());
+    }
+    baseLabel->setBuddy(m_baseChoice);
+    m_baseNote = new QLabel(m_baseRow);
+    m_baseNote->setWordWrap(true);
+    baseLayout->addWidget(baseLabel);
+    baseLayout->addWidget(m_baseChoice);
+    baseLayout->addWidget(m_baseNote);
+    m_ui->modLoaderLayout->addWidget(m_baseRow);
+    m_baseRow->hide();
+    connect(m_baseChoice, &QComboBox::currentIndexChanged, this, &CustomPage::pickBase);
+}
+
+void CustomPage::loadBases()
+{
+    for (const auto loader : ModLoaderType::all()) {
+        const auto componentId = loader.componentId();
+        if (!componentId) {
+            continue;
+        }
+        const auto list = APPLICATION->metadataIndex()->get(*componentId);
+        if (list->isLoaded()) {
+            continue;
+        }
+        if (auto task = list->getLoadTask()) {
+            connect(task.get(), &Task::finished, this, &CustomPage::pickBase);
+            m_baseTasks << task;
+            if (!task->isRunning()) {
+                task->start();
+            }
+        }
+    }
+    pickBase();
+}
+
+void CustomPage::pickBase()
+{
+    if (!m_useUltimateLoader) {
+        return;
+    }
+    const bool loading = std::ranges::any_of(m_baseTasks, [](const Task::Ptr& task) { return task->isRunning(); });
+    m_selectedLoader = ModLoaderType::Invalid;
+    m_selectedLoaderVersion = nullptr;
+    if (m_selectedVersion != nullptr && loading) {
+        m_baseNote->setText(tr("Looking up loaders..."));
+    } else if (m_selectedVersion != nullptr) {
+        const auto game = m_selectedVersion->descriptor();
+        QSet<ModLoaderType> available;
+        for (const auto loader : ModLoaderType::all()) {
+            const auto componentId = loader.componentId();
+            if (!componentId) {
+                continue;
+            }
+            const auto list = APPLICATION->metadataIndex()->get(*componentId);
+            // Fabric and Quilt do not list game versions one by one. They work from a certain version on.
+            const auto first = loader.minGameVersion();
+            if (first ? list->count() > 0 && Version(game) >= *first : list->getLatestForParent("net.minecraft", game) != nullptr) {
+                available.insert(loader);
+            }
+        }
+        const auto wanted = ModLoaderType::fromString(m_baseChoice->currentData().toString());
+        const auto base = wanted.isValid() ? wanted : UltimateLoader::chooseBase(game, available);
+        if (!base.isValid()) {
+            m_baseNote->setText(tr("There is no mod loader for Minecraft %1, so mods cannot run on it.").arg(game));
+        } else if (!available.contains(base)) {
+            m_baseNote->setText(tr("%1 does not exist for Minecraft %2.").arg(base.displayName(), game));
+        } else {
+            m_baseNote->setText(wanted.isValid() ? QString() : tr("%1 is used for Minecraft %2.").arg(base.displayName(), game));
+            m_selectedLoader = base;
+            const auto list = APPLICATION->metadataIndex()->get(base.componentId().value());
+            m_ui->loaderVersionList->initialize(list.get());
+        }
+    } else {
+        m_baseNote->clear();
+    }
+    updateLoaderList();
+    suggestCurrent();
 }
 
 void CustomPage::openedImpl()
@@ -215,10 +320,13 @@ void CustomPage::suggestCurrent()
     if (m_selectedLoaderVersion == nullptr) {
         m_dialog->setSuggestedPack(m_selectedVersion->descriptor(), new VanillaCreationTask(m_selectedVersion));
     } else {
-        QString suggestedName = QString("%1 %2").arg(m_selectedVersion->descriptor(), m_selectedLoader.displayName());
+        QString suggestedName = QString("%1 %2").arg(m_selectedVersion->descriptor(), m_useUltimateLoader ? UltimateLoader::displayName()
+                                                                                                          : m_selectedLoader.displayName());
         const auto componentId = m_selectedLoader.componentId();
         Q_ASSERT(componentId.has_value());
-        m_dialog->setSuggestedPack(suggestedName, new VanillaCreationTask(m_selectedVersion, componentId.value(), m_selectedLoaderVersion));
+        auto* task = new VanillaCreationTask(m_selectedVersion, componentId.value(), m_selectedLoaderVersion);
+        task->setUseUltimateLoader(m_useUltimateLoader);
+        m_dialog->setSuggestedPack(suggestedName, task);
     }
     m_dialog->setSuggestedIcon("default");
 }
@@ -228,6 +336,7 @@ void CustomPage::setSelectedVersion(BaseVersion::Ptr version)
     m_selectedVersion = std::move(version);
     suggestCurrent();
     updateLoaderList();
+    pickBase();
 }
 
 void CustomPage::setSelectedLoaderVersion(BaseVersion::Ptr version)

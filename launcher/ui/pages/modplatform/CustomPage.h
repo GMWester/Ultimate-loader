@@ -35,10 +35,12 @@
 
 #pragma once
 
+#include <QList>
 #include <QWidget>
 
 #include "BaseVersion.h"
 #include "minecraft/ModLoaderType.h"
+#include "tasks/Task.h"
 #include "ui/pages/BasePage.h"
 
 namespace Ui {
@@ -46,6 +48,8 @@ class CustomPage;
 }
 
 class NewInstanceDialog;
+class QComboBox;
+class QLabel;
 
 class CustomPage : public QWidget, public BasePage {
     Q_OBJECT
@@ -74,6 +78,10 @@ class CustomPage : public QWidget, public BasePage {
     void loaderRefresh();
     void suggestCurrent();
 
+    /// Loads the version lists of every loader that can sit underneath Ultimate Loader, then picks one.
+    void loadBases();
+    void pickBase();
+
    private:
     bool m_initialized = false;
     NewInstanceDialog* m_dialog = nullptr;
@@ -82,4 +90,10 @@ class CustomPage : public QWidget, public BasePage {
     BaseVersion::Ptr m_selectedVersion;
     BaseVersion::Ptr m_selectedLoaderVersion;
     ModLoaderType m_selectedLoader{};
+
+    bool m_useUltimateLoader = false;
+    QList<Task::Ptr> m_baseTasks;
+    QWidget* m_baseRow = nullptr;
+    QComboBox* m_baseChoice = nullptr;
+    QLabel* m_baseNote = nullptr;
 };

@@ -11,6 +11,9 @@ class VanillaCreationTask final : public InstanceTask {
     explicit VanillaCreationTask(BaseVersion::Ptr version) : m_version(std::move(version)) {}
     VanillaCreationTask(BaseVersion::Ptr version, QString loader, BaseVersion::Ptr loaderVersion);
 
+    /// Puts Ultimate Loader in front of the loader.
+    void setUseUltimateLoader(bool use) { m_useUltimateLoader = use; }
+
     void executeTask() override;
 
    private:
@@ -22,4 +25,5 @@ class VanillaCreationTask final : public InstanceTask {
     bool m_usingLoader = false;
     QString m_loader;
     BaseVersion::Ptr m_loaderVersion;
+    bool m_useUltimateLoader = false;
 };

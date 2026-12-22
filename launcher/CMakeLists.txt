@@ -308,6 +308,10 @@ set(MINECRAFT_SOURCES
     minecraft/WorldTasks.cpp
     minecraft/ModLoaderType.h
     minecraft/ModLoaderType.cpp
+    minecraft/UltimateLoader.h
+    minecraft/UltimateLoader.cpp
+    minecraft/UltimateLoaderReport.h
+    minecraft/UltimateLoaderReport.cpp
 
     minecraft/mod/MetadataHandler.h
     minecraft/mod/Mod.h
