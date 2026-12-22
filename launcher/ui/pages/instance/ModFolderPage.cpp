@@ -61,6 +61,8 @@
 #include "ui/dialogs/ResourceUpdateDialog.h"
 
 #include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
+#include "minecraft/UltimateLoaderScan.h"
 #include "minecraft/VersionFilterData.h"
 #include "minecraft/mod/Mod.h"
 #include "minecraft/mod/ModFolderModel.h"
@@ -127,6 +129,23 @@ ModFolderPage::ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWi
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionViewFolder, m_ui->actionViewConfigs);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+
+    // What becomes of a mod matters more than most of what the list shows, so it goes next to the name.
+    auto* header = m_ui->treeView->header();
+    header->moveSection(header->visualIndex(ModFolderModel::UltimateLoaderColumn), header->visualIndex(ModFolderModel::NameColumn) + 1);
+    m_ultimateLoaderScan = new UltimateLoaderScan(inst, this);
+    connect(m_ultimateLoaderScan, &UltimateLoaderScan::finished, m_model, &ModFolderModel::setUltimateLoaderReport);
+    connect(m_model, &ResourceFolderModel::updateFinished, m_ultimateLoaderScan, &UltimateLoaderScan::start);
+}
+
+void ModFolderPage::openedImpl()
+{
+    ExternalResourcesPage::openedImpl();
+    const bool used = id() == "mods" && UltimateLoader::isInstalled(*m_instance->getPackProfile());
+    m_ui->treeView->setColumnHidden(ModFolderModel::UltimateLoaderColumn, !used);
+    if (used) {
+        m_ultimateLoaderScan->start();
+    }
 }
 
 bool ModFolderPage::shouldDisplay() const

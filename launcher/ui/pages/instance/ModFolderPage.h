@@ -42,6 +42,8 @@
 #include "ExternalResourcesPage.h"
 #include "ui/dialogs/ResourceDownloadDialog.h"
 
+class UltimateLoaderScan;
+
 class ModFolderPage : public ExternalResourcesPage {
     Q_OBJECT
 
@@ -50,6 +52,8 @@ class ModFolderPage : public ExternalResourcesPage {
    public:
     explicit ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWidget* parent = nullptr);
     virtual ~ModFolderPage() = default;
+
+    void openedImpl() override;
 
     void setFilter(const QString& filter) { m_fileSelectionFilter = filter; }
 
@@ -76,6 +80,7 @@ class ModFolderPage : public ExternalResourcesPage {
    protected:
     ModFolderModel* m_model;
     QPointer<ResourceDownload::ResourceDownloadDialog> m_downloadDialog;
+    UltimateLoaderScan* m_ultimateLoaderScan = nullptr;
 };
 
 class CoreModFolderPage : public ModFolderPage {

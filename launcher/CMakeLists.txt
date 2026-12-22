@@ -312,6 +312,8 @@ set(MINECRAFT_SOURCES
     minecraft/UltimateLoader.cpp
     minecraft/UltimateLoaderReport.h
     minecraft/UltimateLoaderReport.cpp
+    minecraft/UltimateLoaderScan.h
+    minecraft/UltimateLoaderScan.cpp
 
     minecraft/mod/MetadataHandler.h
     minecraft/mod/Mod.h

@@ -45,11 +45,16 @@ class UltimateLoaderReport {
     /// Returns null when the report does not cover this exact file.
     const Entry* find(const QString& fileName, qint64 size) const;
 
+    /// This report with the results of an earlier start put in, where they are about the same files, game and loader.
+    UltimateLoaderReport updatedBy(const UltimateLoaderReport& earlier) const;
+
     /// A few words for the mods list.
     static QString title(Status status);
 
    private:
     bool m_valid = false;
+    /// Game and loader it is about.
+    QStringList m_host;
     QStringList m_remarks;
     QHash<QString, Entry> m_entries;
 };

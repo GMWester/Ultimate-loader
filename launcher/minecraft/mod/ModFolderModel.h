@@ -45,6 +45,7 @@
 #include <QString>
 
 #include "Mod.h"
+#include "minecraft/UltimateLoaderReport.h"
 #include "ResourceFolderModel.h"
 #include "minecraft/mod/Resource.h"
 
@@ -72,11 +73,15 @@ class ModFolderModel : public ResourceFolderModel {
         RequiresColumn,
         RequiredByColumn,
         FileNameColumn,
+        UltimateLoaderColumn,
         NumColumns
     };
     ModFolderModel(const QDir& dir, MinecraftInstance* instance, bool isIndexed, bool createDir, QString id, QObject* parent = nullptr);
 
     QString id() const override { return m_id; }
+
+    /// What Ultimate Loader makes of the mods in this folder.
+    void setUltimateLoaderReport(const UltimateLoaderReport& report);
 
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
 
@@ -106,6 +111,7 @@ class ModFolderModel : public ResourceFolderModel {
 
    private:
     QString m_id;
+    UltimateLoaderReport m_ultimateLoaderReport;
 
     QHash<QString, QSet<Mod*>> m_requiredBy;
     QHash<QString, QSet<Mod*>> m_requires;

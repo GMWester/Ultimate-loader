@@ -64,6 +64,10 @@ UltimateLoaderReport UltimateLoaderReport::parse(const QByteArray& json)
     }
     report.m_valid = true;
     report.m_remarks = strings(root.value("remarks"));
+    const auto host = root.value("host").toObject();
+    for (const auto* key : { "game", "loader", "loaderVersion" }) {
+        report.m_host << host.value(QLatin1String(key)).toString();
+    }
     for (const auto& value : root.value("mods").toArray()) {
         const auto mod = value.toObject();
         const auto status = statusFrom(mod.value("status").toString());
@@ -77,6 +81,20 @@ UltimateLoaderReport UltimateLoaderReport::parse(const QByteArray& json)
                                        .notes = strings(mod.value("notes")) });
     }
     return report;
+}
+
+UltimateLoaderReport UltimateLoaderReport::updatedBy(const UltimateLoaderReport& earlier) const
+{
+    auto result = *this;
+    if (!earlier.m_valid || earlier.m_host != m_host) {
+        return result;
+    }
+    for (auto it = result.m_entries.begin(); it != result.m_entries.end(); ++it) {
+        if (const auto* before = earlier.find(it.key(), it->size)) {
+            *it = *before;
+        }
+    }
+    return result;
 }
 
 const UltimateLoaderReport::Entry* UltimateLoaderReport::find(const QString& fileName, const qint64 size) const

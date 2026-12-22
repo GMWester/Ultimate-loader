@@ -62,18 +62,18 @@ ModFolderModel::ModFolderModel(const QDir& dir, MinecraftInstance* instance, boo
     : ResourceFolderModel(QDir(dir), instance, isIndexed, createDir, parent), m_id{ id }
 {
     m_columnNames = QStringList({ "Enable", "Name", "Version", "Last Modified", "Provider", "Size", "Side", "Loaders", "Minecraft Versions",
-                                  "Release Type", "Requires", "Required By", "File Name" });
+                                  "Release Type", "Requires", "Required By", "File Name", "Ultimate Loader" });
     m_columnNamesTranslated =
         QStringList({ "", tr("Name"), tr("Version"), tr("Last Modified"), tr("Provider"), tr("Size"), tr("Side"), tr("Loaders"),
-                      tr("Minecraft Versions"), tr("Release Type"), tr("Requires"), tr("Required By"), tr("File Name") });
+                      tr("Minecraft Versions"), tr("Release Type"), tr("Requires"), tr("Required By"), tr("File Name"), tr("Ultimate Loader") });
     m_columnSortKeys = { SortType::Enabled,  SortType::Name,       SortType::Version, SortType::Date,       SortType::Provider,
                          SortType::Size,     SortType::Side,       SortType::Loaders, SortType::McVersions, SortType::ReleaseType,
-                         SortType::Requires, SortType::RequiredBy, SortType::Filename };
+                         SortType::Requires, SortType::RequiredBy, SortType::Filename,   SortType::Name };
     m_columnResizeModes = { QHeaderView::Fixed,       QHeaderView::Stretch,     QHeaderView::Interactive, QHeaderView::Interactive,
                             QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive,
                             QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive, QHeaderView::Interactive,
-                            QHeaderView::Interactive };
-    m_columnsHideable = { false, false, true, true, true, true, true, true, true, true, true, true, true };
+                            QHeaderView::Interactive, QHeaderView::ResizeToContents };
+    m_columnsHideable = { false, false, true, true, true, true, true, true, true, true, true, true, true, false };
 
     m_dir.setFilter(QDir::Readable | QDir::NoDotAndDotDot | QDir::Files);
 
@@ -120,6 +120,10 @@ QVariant ModFolderModel::data(const QModelIndex& index, int role) const
                 case RequiresColumn: {
                     return at(row).requiresCount();
                 }
+                case UltimateLoaderColumn: {
+                    const auto* entry = m_ultimateLoaderReport.find(at(row).fileinfo().fileName(), at(row).fileinfo().size());
+                    return entry != nullptr ? UltimateLoaderReport::title(entry->status) : QString();
+                }
                 default:
                     break;
             }
@@ -140,8 +144,35 @@ QVariant ModFolderModel::data(const QModelIndex& index, int role) const
                     }
                     break;
                 }
+                case UltimateLoaderColumn: {
+                    const auto* entry = m_ultimateLoaderReport.find(at(row).fileinfo().fileName(), at(row).fileinfo().size());
+                    if (entry == nullptr) {
+                        return {};
+                    }
+                    QStringList lines;
+                    if (!entry->madeFor.isEmpty()) {
+                        lines << tr("Made for %1").arg(entry->madeFor);
+                    }
+                    return (lines + entry->notes).join(QLatin1Char('\n'));
+                }
                 default:
                     break;
+            }
+            break;
+        case Qt::DecorationRole:
+            if (column == UltimateLoaderColumn) {
+                const auto* entry = m_ultimateLoaderReport.find(at(row).fileinfo().fileName(), at(row).fileinfo().size());
+                if (entry == nullptr) {
+                    return {};
+                }
+                switch (entry->status) {
+                    case UltimateLoaderReport::Status::Partial:
+                        return QIcon::fromTheme("status-yellow");
+                    case UltimateLoaderReport::Status::Skipped:
+                        return QIcon::fromTheme("status-bad");
+                    default:
+                        return QIcon::fromTheme("status-good");
+                }
             }
             break;
         case Qt::CheckStateRole:
@@ -206,6 +237,7 @@ QVariant ModFolderModel::headerData(int section, [[maybe_unused]] Qt::Orientatio
                 case RequiredByColumn:
                 case RequiresColumn:
                 case FileNameColumn:
+                case UltimateLoaderColumn:
                     return columnNames().at(section);
                 default:
                     return QVariant();
@@ -239,11 +271,21 @@ QVariant ModFolderModel::headerData(int section, [[maybe_unused]] Qt::Orientatio
                     return tr("For each mod, the number of other mods it depends on.");
                 case FileNameColumn:
                     return tr("The file name of the mod.");
+                case UltimateLoaderColumn:
+                    return tr("Whether the mod runs here, and what Ultimate Loader does to make it. Point at an entry for the details.");
                 default:
                     return QVariant();
             }
         default:
             return QVariant();
+    }
+}
+
+void ModFolderModel::setUltimateLoaderReport(const UltimateLoaderReport& report)
+{
+    m_ultimateLoaderReport = report;
+    if (rowCount() > 0) {
+        emit dataChanged(index(0, UltimateLoaderColumn), index(rowCount() - 1, UltimateLoaderColumn));
     }
 }
 

@@ -86,6 +86,22 @@ class UltimateLoaderTest : public QObject {
         QVERIFY(report.find("b.jar", 20) == nullptr);
     }
 
+    void whatReallyHappenedBeatsTheForecast()
+    {
+        const auto forecast = UltimateLoaderReport::parse(
+            R"({"format":1,"forecast":true,"host":{"game":"1.21.1","loader":"NeoForge","loaderVersion":"21.1.1"},
+            "mods":[{"file":"a.jar","size":1,"status":"translated","notes":[]},{"file":"b.jar","size":2,"status":"translated","notes":[]}]})");
+        const QByteArray last = R"({"format":1,"host":{"game":"1.21.1","loader":"NeoForge","loaderVersion":"21.1.1"},
+            "mods":[{"file":"a.jar","size":1,"status":"partial","notes":["x"]},{"file":"b.jar","size":9,"status":"skipped","notes":[]},{"file":"c.jar","size":3,"status":"native","notes":[]}]})";
+        const auto both = forecast.updatedBy(UltimateLoaderReport::parse(last));
+        QVERIFY(both.find("a.jar", 1)->status == UltimateLoaderReport::Status::Partial);
+        QVERIFY(both.find("b.jar", 2)->status == UltimateLoaderReport::Status::Translated);  // the file has changed since
+        QVERIFY(both.find("c.jar", 3) == nullptr);                                            // no longer in the folder
+        // A start on another game or loader says nothing about this one.
+        const auto other = forecast.updatedBy(UltimateLoaderReport::parse(QByteArray(last).replace("21.1.1", "21.1.2")));
+        QVERIFY(other.find("a.jar", 1)->status == UltimateLoaderReport::Status::Translated);
+    }
+
     void unreadableReportsAreNotReports()
     {
         QVERIFY(!UltimateLoaderReport::parse("").isValid());
