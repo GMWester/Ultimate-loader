@@ -73,6 +73,7 @@ final class MixinRewriter {
     /** Accessor interfaces and the plain interfaces that replace them. */
     private final Map<String, String> replaced = new HashMap<>();
     private Result result;
+    private boolean adapted;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
         this.modId = modId;
@@ -82,6 +83,11 @@ final class MixinRewriter {
         this.host = host;
         this.shapes = new Shapes(host, "");
         this.notes = notes;
+    }
+
+    /** Whether a place was found that is not exactly the one written down. */
+    boolean adapted() {
+        return adapted;
     }
 
     Result rewrite(Collection<String> configs, Map<String, byte[]> classes, Map<String, byte[]> resources) {
@@ -596,6 +602,7 @@ final class MixinRewriter {
         for (Spot spot : spots) {
             if (!texts.contains(spot.text)) texts.add(spot.text);
             if (spot.changed()) changed = spot;
+            adapted |= spot.changed();
         }
         set(injector, "method", texts);
         if (value(injector, "require") != null) set(injector, "require", 0);
@@ -742,6 +749,7 @@ final class MixinRewriter {
             return true;
         }
         if (!exact && other >= wanted) {
+            adapted = true;
             set(node, "target", Selector.write(selector.owner == null ? null : otherOwner, there.name, selector.amount, otherDesc, field));
             return true;
         }

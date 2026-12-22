@@ -78,8 +78,9 @@ public final class Evidence {
         Map<String, byte[]> others = new HashMap<>();
         ModTranslator.read(jar, classes, others);
         Notes notes = new Notes();
-        new MixinRewriter("", new Unchanged(), null, host, notes).rewrite(configs, classes, others);
-        return notes.count(Notes.Kind.MIXIN) == 0;
+        MixinRewriter rewriter = new MixinRewriter("", new Unchanged(), null, host, notes);
+        rewriter.rewrite(configs, classes, others);
+        return notes.count(Notes.Kind.MIXIN) == 0 && !rewriter.adapted();
     }
 
     /** For a mod that is supposed to fit already. */
