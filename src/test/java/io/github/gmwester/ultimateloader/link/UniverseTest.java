@@ -96,6 +96,26 @@ class UniverseTest {
     }
 
     @Test
+    void whatLostItsIdIsLookedForUnderMojangsName() throws IOException {
+        game("1.19.2", "c\ta\tnet/minecraft/class_1\nc\tb\tnet/minecraft/class_2\n\tm\t()I\ty\tmethod_7\n\tf\tI\tw\tfield_7\n\tm\t()V\tz\tmethod_9\nc\tm\tnet/minecraft/class_5\n",
+                "net.minecraft.Base -> a:\nnet.minecraft.Child -> b:\n    int roll() -> y\n    int width -> w\n    void gone() -> z\nnet.minecraft.a.Moved -> m:\n", null,
+                "public class a { }", "public class b extends a { public int y() { return 1; } public int w; public void z() {} }", "public class m { }");
+        // The same members, now declared by the parent, so Fabric gave them new ids. One class changed its id as well.
+        game("1.20.4", "c\tk\tnet/minecraft/class_1\n\tm\t()I\tr\tmethod_8\n\tf\tI\ts\tfield_8\nc\tl\tnet/minecraft/class_2\nc\tn\tnet/minecraft/class_6\n",
+                "net.minecraft.Base -> k:\n    int roll() -> r\n    int width -> s\nnet.minecraft.Child -> l:\nnet.minecraft.b.Moved -> n:\n", null,
+                "public class k { public int r() { return 1; } public int s; }", "public class l extends k { }", "public class n { }");
+        String url = dir.resolve("site").toUri().toString();
+        put("versions.json", "{\"versions\":[{\"id\":\"1.19.2\",\"url\":\"" + url + "info/1.19.2.json\"},{\"id\":\"1.20.4\",\"url\":\"" + url + "info/1.20.4.json\"}]}");
+        McVersion a = McVersion.parse("1.19.2");
+        McVersion b = McVersion.parse("1.20.4");
+        NameMap map = universe.between(INTERMEDIARY, a, INTERMEDIARY, b);
+        assertEquals("net/minecraft/class_1.method_8()I", String.valueOf(map.method("net/minecraft/class_2", "method_7", "()I")));
+        assertEquals("net/minecraft/class_1.field_8I", String.valueOf(map.field("net/minecraft/class_2", "field_7", "I")));
+        assertEquals("net/minecraft/class_6", map.cls("net/minecraft/class_5"));
+        assertNull(map.method("net/minecraft/class_2", "method_9", "()V"));
+    }
+
+    @Test
     void acrossTheEndOfHiddenNames() throws IOException {
         assertEquals("net/minecraft/level/Level.set(IJ)V", go(Loader.FABRIC, "1.16.5", Loader.FABRIC, "26.1", "net/minecraft/class_1", "method_1"));
         assertEquals("net/minecraft/level/Level.set(IJ)V", go(Loader.FORGE, "1.20.1", Loader.NEOFORGE, "26.1", "net/minecraft/world/Level", "m_1_"));

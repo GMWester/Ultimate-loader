@@ -26,6 +26,8 @@ import java.util.Set;
 public final class Universe {
     private static final McVersion FIRST_OPEN = McVersion.parse("26.1-");
     private static final McVersion LAST_HIDDEN = McVersion.parse("1.21.11");
+    /** Mojang publishes its names from here on. */
+    private static final String FIRST_NAMED = "1.14.4";
 
     private final GameFiles files;
     private final Map<McVersion, NameTable> tables = new HashMap<>();
@@ -147,8 +149,63 @@ public final class Universe {
         NameTable b = table(y, to, ids);
         if (x.equals(y)) a = b = table(x, from, to, ids);
         if (from != ids) steps.add(new SameVersion(a, from, ids, from == Namespace.MOJANG ? game(x, from) : null));
-        if (!x.equals(y)) steps.add(new AcrossIds(a, b, ids));
+        if (!x.equals(y)) steps.add(byIds(x, a, y, b, ids));
         if (to != ids) steps.add(new SameVersion(b, ids, to));
+    }
+
+    /** By id, and where one is missing, by the name Mojang uses: something that moves to another class gets a new id but keeps its name. */
+    private NameMap byIds(McVersion x, NameTable a, McVersion y, NameTable b, Namespace ids) throws MissingData {
+        NameMap direct = new AcrossIds(a, b, ids);
+        if (x.before(FIRST_NAMED) || y.before(FIRST_NAMED)) return direct;
+        try {
+            Namespace real = Namespace.MOJANG;
+            GameIndex old = game(x, real);
+            GameIndex now = game(y, real);
+            NameTable tx = table(x, real, ids);
+            NameTable ty = table(y, real, ids);
+            return new SecondOpinion(direct, new Known(tx, ids, new Chain(new SameVersion(tx, ids, real),
+                    new AcrossNames(old.asSource().names(), old, now.asSource().names(), now), new SameVersion(ty, real, ids, now)), ty));
+        } catch (MissingData e) {
+            return direct; // less is found, but most is
+        }
+    }
+
+    /** Only asks about things that really are the old game's, and only takes answers that really are the new one's. */
+    private static final class Known extends NameMap {
+        private final NameTable from;
+        private final Namespace ids;
+        private final NameMap next;
+        private final NameTable to;
+
+        Known(NameTable from, Namespace ids, NameMap next, NameTable to) {
+            this.from = from;
+            this.ids = ids;
+            this.next = next;
+            this.to = to;
+        }
+
+        @Override
+        public String cls(String name) {
+            String there = from.find(ids, name) == null ? null : next.cls(name);
+            return there == null || to.find(ids, there) == null ? null : there;
+        }
+
+        @Override
+        public Target method(String owner, String name, String desc) {
+            if (from.methodWithId(ids, name) == null) return null;
+            // The class a method is called on says more about where it went than the one that declared it.
+            String declared = from.methodWithId(ids, name).owner(ids);
+            Target there = next.method(from.find(ids, owner) != null ? owner : declared, name, desc);
+            return there == null || to.methodWithId(ids, there.name) == null ? null : there;
+        }
+
+        @Override
+        public Target field(String owner, String name, String desc) {
+            if (from.fieldWithId(ids, name) == null) return null;
+            String declared = from.fieldWithId(ids, name).owner(ids);
+            Target there = next.field(from.find(ids, owner) != null ? owner : declared, name, desc);
+            return there == null || to.fieldWithId(ids, there.name) == null ? null : there;
+        }
     }
 
     private void open(List<NameMap> steps, McVersion x, McVersion y) throws MissingData {

@@ -3,7 +3,7 @@ import argparse
 import json
 import re
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import games
 import mods
@@ -54,10 +54,10 @@ if __name__ == "__main__":
         chosen = [p for p in mods.popular(*source, o.count + o.skip + 5) if p[0] not in ("fabric-api", "forgified-fabric-api")][o.skip:o.skip + o.count]
     games.install(*target)
     with ThreadPoolExecutor(o.jobs) as pool:
-        results = list(pool.map(lambda pair: one(*pair, source, target, o.seconds), [p for p in chosen if p[1]]))
-    for r in results:
-        print(f"{r['outcome']:<20}{r['mod']:<26}{(r['why'] or '')[:230]}")
-    if o.save:
-        with open(o.save, "a") as f:
-            for r in results:
-                f.write(json.dumps(r) + "\n")
+        running = [pool.submit(one, *pair, source, target, o.seconds) for pair in chosen if pair[1]]
+        for done in as_completed(running):
+            r = done.result()
+            print(f"{r['outcome']:<20}{r['mod']:<26}{(r['why'] or '')[:230]}", flush=True)
+            if o.save:
+                with open(o.save, "a") as f:
+                    f.write(json.dumps(r) + "\n")
