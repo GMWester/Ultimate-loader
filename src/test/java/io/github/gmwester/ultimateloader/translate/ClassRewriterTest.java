@@ -1,0 +1,181 @@
+package io.github.gmwester.ultimateloader.translate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.github.gmwester.ultimateloader.Sources;
+import io.github.gmwester.ultimateloader.game.ClassSource;
+import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.link.AcrossNames;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+/** Each test has a small old game, a newer one, and a mod made for the old one that has to run on the new one. */
+class ClassRewriterTest {
+    private String[] oldGame = {};
+    private String[] newGame = {};
+    private Notes notes;
+    private Rewritten result;
+
+    private static ClassSource source(Map<String, byte[]> classes) {
+        return new ClassSource() {
+            @Override
+            public byte[] find(String name) {
+                return classes.get(name);
+            }
+
+            @Override
+            public Set<String> names() {
+                return classes.keySet();
+            }
+        };
+    }
+
+    /** Translates the mod and calls the static method {@code run} of its class {@code mod.Mod}. */
+    private Object play(String... mod) throws Exception {
+        Map<String, byte[]> before = Sources.compile(oldGame);
+        Map<String, byte[]> after = Sources.compile(newGame);
+        Map<String, byte[]> classes = Sources.compile(before, mod);
+        GameIndex from = new GameIndex(source(before));
+        GameIndex host = new GameIndex(source(after));
+        notes = new Notes();
+        result = new ClassRewriter("test", new AcrossNames(before.keySet(), from, after.keySet(), host), from, host, notes).rewrite(classes);
+        Map<String, byte[]> all = new HashMap<>(after);
+        all.putAll(result.classes);
+        ClassLoader loader = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] content = all.get(name.replace('.', '/'));
+                if (content == null) throw new ClassNotFoundException(name);
+                return defineClass(name, content, 0, content.length);
+            }
+        };
+        for (String name : result.classes.keySet()) Class.forName(name.replace('/', '.'), true, loader); // everything has to load
+        try {
+            return loader.loadClass("mod.Mod").getMethod("run").invoke(null);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof Exception ? (Exception) e.getCause() : new Exception(e.getCause());
+        }
+    }
+
+    @Test
+    void movedClassesAreFollowed() throws Exception {
+        oldGame = new String[] {"package g; public class Pos { public final int x; public Pos(int x) { this.x = x; } public Pos up() { return new Pos(x + 1); } }"};
+        newGame = new String[] {"package g.core; public class Pos { public final int x; public Pos(int x) { this.x = x; } public Pos up() { return new Pos(x + 1); } }"};
+        assertEquals(42, play("package mod; public class Mod { static g.Pos p = new g.Pos(41); public static Object run() { g.Pos[] a = {p}; return a[0].up().x; } }"));
+        assertTrue(notes.isEmpty(), notes.toString());
+    }
+
+    @Test
+    void newArgumentsAreFilledIn() throws Exception {
+        oldGame = new String[] {"package g; public class World { public String set(String what, int where) { return what + where; } public static int id(String s) { return s.length(); } }"};
+        newGame = new String[] {"package g; public class World { public String set(String what, int where, int flags, World w) { return what + where + flags + (w == null); } public static long id(int salt, String s) { return s.length() + salt; } }"};
+        assertEquals("a500true3", play("package mod; public class Mod { public static Object run() { g.World w = new g.World(); return w.set(\"a\", 50) + g.World.id(\"abc\"); } }"));
+        assertFalse(notes.isEmpty());
+    }
+
+    @Test
+    void anOverrideStillOverridesWhenItsArgumentsChanged() throws Exception {
+        oldGame = new String[] {"package g; public abstract class Block { public String use(String who, int hand) { return \"base\"; } public String click() { return use(\"steve\", 1); } }"};
+        newGame = new String[] {"package g; public abstract class Block { public String use(Object level, String who, int hand) { return \"base\"; } public String click() { return use(null, \"steve\", 1); } }"};
+        assertEquals("mod steve1 base", play("package mod; public class Mod extends g.Block { public String use(String who, int hand) { return \"mod \" + who + hand + \" \" + super.use(who, hand); }"
+                + " public static Object run() { return new Mod().click(); } }"));
+    }
+
+    @Test
+    void aMissingMethodDoesNothingInsteadOfCrashing() throws Exception {
+        oldGame = new String[] {"package g; public class World { public int light() { return 5; } public void rain(long time, double how) {} public String name() { return \"w\"; } }"};
+        newGame = new String[] {"package g; public class World { public String name() { return \"w\"; } }"};
+        assertEquals("0w", play("package mod; public class Mod { public static Object run() { g.World w = new g.World(); w.rain(1L, 2.0); return w.light() + w.name(); } }"));
+        assertEquals(2, notes.count(Notes.Kind.CALL));
+    }
+
+    @Test
+    void aMissingClassGetsAStandIn() throws Exception {
+        oldGame = new String[] {"package g; public class Item { public final int size; public Item(int size) { this.size = size; } public String name() { return \"item\"; } }",
+                "package g; public class Sword extends Item { public static final Sword WOOD = new Sword(\"w\", 1); public Sword(String m, int size) { super(size); } public int damage() { return 7; } }"};
+        newGame = new String[] {"package g; public class Item { public final int size; public Item(int size) { this.size = size; } public String name() { return \"item\"; } }"};
+        assertEquals("item320true", play("package mod; public class Mod extends g.Sword { Mod() { super(\"iron\", 32); }"
+                + " public static Object run() { g.Item i = new Mod(); return i.name() + i.size + ((g.Sword) i).damage() + (g.Sword.WOOD == null); } }"));
+        assertEquals(1, notes.count(Notes.Kind.CLASS));
+    }
+
+    @Test
+    void aMissingInterfaceGetsAStandIn() throws Exception {
+        oldGame = new String[] {"package g; public interface Ticks { void tick(); }", "package g; public class World { }"};
+        newGame = new String[] {"package g; public class World { }"};
+        assertEquals(3, play("package mod; public class Mod implements g.Ticks { int n; public void tick() { n += 3; } public static Object run() { Mod m = new Mod(); g.Ticks t = m; t.tick(); return m.n; } }"));
+    }
+
+    @Test
+    void lambdasForAnInterfaceWhoseShapeChanged() throws Exception {
+        oldGame = new String[] {"package g; public interface Factory { String make(int x); }",
+                "package g; public class Game { public static String build(Factory f) { return f.make(4); } }"};
+        newGame = new String[] {"package g; public interface Factory { String make(String world, int x); }",
+                "package g; public class Game { public static String build(Factory f) { return f.make(\"w\", 4); } }"};
+        assertEquals("a4b4", play("package mod; public class Mod { static String b(int x) { return \"b\" + x; } public static Object run() { String c = \"a\";"
+                + " return g.Game.build(x -> c + x) + g.Game.build(Mod::b); } }"));
+    }
+
+    @Test
+    void referencesToAMethodWhoseShapeChanged() throws Exception {
+        oldGame = new String[] {"package g; public class Pos { int x = 9; public int get() { return x; } public static Pos of(int x) { Pos p = new Pos(); p.x = x; return p; } }"};
+        newGame = new String[] {"package g; public class Pos { int x = 9; public long get(int axis) { return x; } public static Pos of(int x, int y) { Pos p = new Pos(); p.x = x; return p; } }"};
+        assertEquals(12, play("package mod; import java.util.function.*; public class Mod { public static Object run() { Function<Integer, g.Pos> of = g.Pos::of; ToIntFunction<g.Pos> get = g.Pos::get;"
+                + " return get.applyAsInt(of.apply(12)); } }"));
+    }
+
+    @Test
+    void constructorsWhoseShapeChanged() throws Exception {
+        oldGame = new String[] {"package g; public class Id { public final String s; public Id(String space, String path) { s = space + ':' + path; } }",
+                "package g; public class Be { public final Object type; public Be(Object type) { this.type = type; } }"};
+        newGame = new String[] {"package g; public class Id { public final String s; public Id(String space, String path, boolean checked) { s = space + ':' + path + checked; } }",
+                "package g; public class Be { public final Object type; public final Integer pos; public Be(Object type, Integer pos, double d) { this.type = type; this.pos = pos; }"
+                        + " public String toString() { return type + \"/\" + pos; } }"};
+        assertEquals("a:bfalse T/null c:dfalse", play("package mod; public class Mod extends g.Be { Mod() { super(\"T\"); } public static Object run() { boolean yes = true; Mod m = new Mod();"
+                + " return new g.Id(\"a\", yes ? \"b\" : \"x\").s + ' ' + m + ' ' + new g.Id(\"c\", \"d\").s; } }"));
+    }
+
+    @Test
+    void fieldsThatAreGoneOrChanged() throws Exception {
+        oldGame = new String[] {"package g; public class E { public Object world = \"w\"; public int age = 3; public static long seed = 8; public double wide = 1; public float speed = 2; }"};
+        newGame = new String[] {"package g; public class E { public String world = \"n\"; public double speed = 2.5; }"};
+        assertEquals("n 0 0 2.5", play("package mod; public class Mod { public static Object run() { g.E e = new g.E(); e.age = 5; e.wide = 2; g.E.seed = 9L; return e.world + \" \" + e.age + ' ' + g.E.seed + ' ' + e.speed; } }"));
+    }
+
+    @Test
+    void classesThatBecameInterfacesAndBack() throws Exception {
+        oldGame = new String[] {"package g; public class Text { public String s() { return \"c\"; } public static Text of() { return new Text(); } }",
+                "package g; public interface View { String v(); }", "package g; public class V implements View { public String v() { return \"v\"; } }"};
+        newGame = new String[] {"package g; public interface Text { String s(); static Text of() { return () -> \"i\"; } }",
+                "package g; public abstract class View { public abstract String v(); }", "package g; public class V extends View { public String v() { return \"v\"; } }"};
+        assertEquals("iv", play("package mod; public class Mod { public static Object run() { g.View v = new g.V(); return g.Text.of().s() + v.v(); } }"));
+    }
+
+    @Test
+    void newAbstractMethodsGetAnEmptyBody() throws Exception {
+        oldGame = new String[] {"package g; public abstract class Shape { public abstract int a(); public static int all(Shape s) { return s.a(); } }"};
+        newGame = new String[] {"package g; public abstract class Shape { public abstract int a(); public abstract int b(); public static int all(Shape s) { return s.a() * 10 + s.b(); } }"};
+        assertEquals(20, play("package mod; public class Mod extends g.Shape { public int a() { return 2; } public static Object run() { return g.Shape.all(new Mod()); } }"));
+    }
+
+    @Test
+    void aMethodThatCannotBeSavedIsEmptiedAndTheRestWorks() throws Exception {
+        oldGame = new String[] {"package g; public class A { public static A get() { return new A(); } }", "package g; public class B extends A { public static B make() { return new B(); } }",
+                "package g; public class Use { public static String a(A a) { return \"a\"; } }"};
+        // B is no longer an A, so handing one over cannot be made to work.
+        newGame = new String[] {"package g; public class A { public static A get() { return new A(); } }", "package g; public class B { public static B make() { return new B(); } }",
+                "package g; public class Use { public static String a(A a) { return \"a\"; } }"};
+        assertEquals("null fine", play("package mod; public class Mod { static String bad() { return g.Use.a(g.B.make()); } public static Object run() { return bad() + \" fine\"; } }"));
+        assertEquals(1, notes.count(Notes.Kind.METHOD));
+    }
+
+    @Test
+    void membersThatWereClosedOffAreListedForOpening() throws Exception {
+        oldGame = new String[] {"package g; public class E { public int world = 1; public E() {} public int t() { return 2; } }"};
+        newGame = new String[] {"package g; public class E { private int world = 1; private E() {} protected final int t() { return 2; } }"};
+        assertThrows(Throwable.class, () -> play("package mod; public class Mod { public static Object run() { g.E e = new g.E(); return e.world + e.t(); } }"));
+        assertEquals("[g/E.<init>()V, g/E.t()I, g/E.world]", new java.util.TreeSet<>(result.open).toString());
+    }
+}

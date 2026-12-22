@@ -1,0 +1,207 @@
+package io.github.gmwester.ultimateloader.translate;
+
+import io.github.gmwester.ultimateloader.game.ClassInfo;
+import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.game.MemberInfo;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+/** Fits the arguments of one method onto another whose shape changed between versions. */
+final class Shapes {
+    private static final String NUMBERS = "BSCIJFD";
+
+    private final GameIndex index;
+    private final String helper;
+
+    /** @param helper what {@link io.github.gmwester.ultimateloader.runtime.Gone} is called inside the mod */
+    Shapes(GameIndex index, String helper) {
+        this.index = index;
+        this.helper = helper;
+    }
+
+    /** For each argument that is needed, which of those at hand supplies it, or -1. Their order is kept. */
+    int[] match(Type[] have, Type[] need) {
+        int[][] best = new int[have.length + 1][need.length + 1];
+        for (int h = have.length - 1; h >= 0; h--) {
+            for (int n = need.length - 1; n >= 0; n--) {
+                int score = fit(have[h], need[n]);
+                best[h][n] = Math.max(Math.max(best[h + 1][n], best[h][n + 1]), score == 0 ? 0 : score + best[h + 1][n + 1]);
+            }
+        }
+        int[] from = new int[need.length];
+        java.util.Arrays.fill(from, -1);
+        int h = 0;
+        int n = 0;
+        while (h < have.length && n < need.length) {
+            int score = fit(have[h], need[n]);
+            if (score > 0 && best[h][n] == score + best[h + 1][n + 1]) from[n++] = h++;
+            else if (best[h][n] == best[h + 1][n]) h++;
+            else n++;
+        }
+        return from;
+    }
+
+    /** 0 when one cannot stand in for the other. */
+    private int fit(Type have, Type need) {
+        if (have.equals(need)) return 4;
+        if (isPrimitive(have) != isPrimitive(need)) return 0;
+        if (isPrimitive(have)) return NUMBERS.indexOf(have.getDescriptor()) >= 0 && NUMBERS.indexOf(need.getDescriptor()) >= 0 ? 1 : 0;
+        if (have.getSort() == Type.ARRAY || need.getSort() == Type.ARRAY) return need.getDescriptor().equals("Ljava/lang/Object;") ? 1 : 0;
+        if (need.getInternalName().equals("java/lang/Object")) return 1;
+        return index.isKind(have.getInternalName(), need.getInternalName()) ? 3 : 0;
+    }
+
+    static boolean isPrimitive(Type type) {
+        return type.getSort() < Type.ARRAY;
+    }
+
+    /** Whether a value of one type can be handed over as another, after {@link #convert}. */
+    boolean converts(Type from, Type to) {
+        if (from.equals(to) || to.getSort() == Type.VOID) return true;
+        return fit(from, to) > 0;
+    }
+
+    /** Turns the value on top of the stack into another type. What cannot be turned becomes the empty value. */
+    void convert(MethodVisitor mv, Type from, Type to) {
+        if (from.equals(to)) return;
+        if (from.getSort() == Type.VOID) {
+            empty(mv, to);
+        } else if (to.getSort() == Type.VOID) {
+            drop(mv, from);
+        } else if (isPrimitive(from) && isPrimitive(to) && fit(from, to) > 0) {
+            number(mv, from, to);
+        } else if (isPrimitive(from)) {
+            box(mv, from);
+            convert(mv, Type.getObjectType(wrapper(from)), to);
+        } else if (isPrimitive(to)) {
+            if (from.getInternalName().equals(wrapper(to))) {
+                unpack(mv, to);
+            } else {
+                drop(mv, from);
+                empty(mv, to);
+            }
+        } else if (fit(from, to) == 0) {
+            // It may still be the right kind of object. If not, nothing is better than a crash.
+            mv.visitLdcInsn(to);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "as", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
+            mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
+        }
+    }
+
+    private static void number(MethodVisitor mv, Type from, Type to) {
+        char f = kind(from);
+        char t = kind(to);
+        if (f != t) {
+            String all = "IL IF ID LI LF LD FI FL FD DI DL DF";
+            int[] codes = {Opcodes.I2L, Opcodes.I2F, Opcodes.I2D, Opcodes.L2I, Opcodes.L2F, Opcodes.L2D, Opcodes.F2I, Opcodes.F2L,
+                    Opcodes.F2D, Opcodes.D2I, Opcodes.D2L, Opcodes.D2F};
+            mv.visitInsn(codes[all.indexOf("" + f + t) / 3]);
+        }
+        switch (to.getSort()) {
+            case Type.BYTE: mv.visitInsn(Opcodes.I2B); break;
+            case Type.SHORT: mv.visitInsn(Opcodes.I2S); break;
+            case Type.CHAR: mv.visitInsn(Opcodes.I2C); break;
+            default:
+        }
+    }
+
+    private static char kind(Type type) {
+        switch (type.getSort()) {
+            case Type.LONG: return 'L';
+            case Type.FLOAT: return 'F';
+            case Type.DOUBLE: return 'D';
+            default: return 'I';
+        }
+    }
+
+    static void empty(MethodVisitor mv, Type type) {
+        switch (type.getSort()) {
+            case Type.VOID: break;
+            case Type.LONG: mv.visitInsn(Opcodes.LCONST_0); break;
+            case Type.FLOAT: mv.visitInsn(Opcodes.FCONST_0); break;
+            case Type.DOUBLE: mv.visitInsn(Opcodes.DCONST_0); break;
+            case Type.ARRAY:
+            case Type.OBJECT: mv.visitInsn(Opcodes.ACONST_NULL); break;
+            default: mv.visitInsn(Opcodes.ICONST_0);
+        }
+    }
+
+    private static String wrapper(Type primitive) {
+        switch (primitive.getSort()) {
+            case Type.BOOLEAN: return "java/lang/Boolean";
+            case Type.CHAR: return "java/lang/Character";
+            case Type.BYTE: return "java/lang/Byte";
+            case Type.SHORT: return "java/lang/Short";
+            case Type.LONG: return "java/lang/Long";
+            case Type.FLOAT: return "java/lang/Float";
+            case Type.DOUBLE: return "java/lang/Double";
+            default: return "java/lang/Integer";
+        }
+    }
+
+    private static void box(MethodVisitor mv, Type type) {
+        if (isPrimitive(type)) {
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, wrapper(type), "valueOf", "(" + type.getDescriptor() + ")L" + wrapper(type) + ";", false);
+        }
+    }
+
+    /** Turns an object back into the type it was before {@link #pack}. */
+    static void unpack(MethodVisitor mv, Type type) {
+        mv.visitTypeInsn(Opcodes.CHECKCAST, isPrimitive(type) ? wrapper(type) : type.getInternalName());
+        if (isPrimitive(type)) {
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, wrapper(type), type.getClassName() + "Value", "()" + type.getDescriptor(), false);
+        }
+    }
+
+    /** Puts a static method's own arguments into an array and leaves that on the stack. */
+    static void pack(MethodVisitor mv, Type[] arguments) {
+        mv.visitIntInsn(Opcodes.SIPUSH, arguments.length);
+        mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        int local = 0;
+        for (int i = 0; i < arguments.length; i++) {
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitIntInsn(Opcodes.SIPUSH, i);
+            mv.visitVarInsn(arguments[i].getOpcode(Opcodes.ILOAD), local);
+            box(mv, arguments[i]);
+            mv.visitInsn(Opcodes.AASTORE);
+            local += arguments[i].getSize();
+        }
+    }
+
+    static void drop(MethodVisitor mv, Type type) {
+        if (type.getSize() > 0) mv.visitInsn(type.getSize() == 2 ? Opcodes.POP2 : Opcodes.POP);
+    }
+
+    /** Pushes the arguments another method needs, from arguments that sit in local variables. */
+    void push(MethodVisitor mv, Type[] have, int firstLocal, Type[] need) {
+        int[] from = match(have, need);
+        int[] local = new int[have.length];
+        for (int i = 0, at = firstLocal; i < have.length; at += have[i++].getSize()) local[i] = at;
+        for (int n = 0; n < need.length; n++) {
+            if (from[n] < 0) {
+                empty(mv, need[n]);
+            } else {
+                mv.visitVarInsn(have[from[n]].getOpcode(Opcodes.ILOAD), local[from[n]]);
+                convert(mv, have[from[n]], need[n]);
+            }
+        }
+    }
+
+    /** The constructor that makes the most of the arguments at hand and leaves the fewest to guess. Null when there is none. */
+    MemberInfo closestConstructor(ClassInfo owner, Type[] have) {
+        MemberInfo best = null;
+        int bestScore = Integer.MIN_VALUE;
+        if (owner == null) return null;
+        for (MemberInfo candidate : owner.methodsNamed("<init>")) {
+            Type[] need = Type.getArgumentTypes(candidate.desc);
+            int score = -Math.abs(have.length - need.length) - (candidate.isPrivate() ? 2 : 0);
+            for (int from : match(have, need)) score += from >= 0 ? 4 : -3;
+            if (score > bestScore) {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+}

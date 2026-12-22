@@ -1,0 +1,790 @@
+package io.github.gmwester.ultimateloader.translate;
+
+import static org.objectweb.asm.Opcodes.*;
+
+import io.github.gmwester.ultimateloader.game.ClassInfo;
+import io.github.gmwester.ultimateloader.game.ClassSource;
+import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.game.MemberInfo;
+import io.github.gmwester.ultimateloader.link.NameMap;
+import io.github.gmwester.ultimateloader.link.Target;
+import io.github.gmwester.ultimateloader.runtime.Gone;
+import io.github.gmwester.ultimateloader.util.Files2;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.MethodRemapper;
+import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.ClassNode;
+
+/**
+ * Rewrites a mod's classes so that they fit another game. Everything is given its new name. Where a
+ * call no longer fits, it goes to a small method added to the same class, which takes the same
+ * arguments and gives back the same type, so the code around it never notices.
+ */
+public final class ClassRewriter extends Remapper {
+    /** The mod replaces a method of the game that is not there any more. */
+    private static final Target GONE = new Target("", "", "");
+    private static final String OBJECT = "java/lang/Object";
+    private static final int NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS = V1_7;
+
+    private final String modId;
+    private final String home;
+    private final String helper;
+    private final NameMap names;
+    private final GameIndex source;
+    private final GameIndex host;
+    private final Notes notes;
+    private final StandIns standIns;
+    private final Set<String> open = new TreeSet<>();
+
+    private Set<String> own = new HashSet<>();
+    /** The mod and its old game, in the mod's own names. */
+    private GameIndex before;
+    /** The mod and its new game, in the new names. */
+    private final GameIndex wide;
+    private final Shapes shapes;
+    private boolean quiet;
+
+    /**
+     * @param source the game the mod was made for, or null when only its ids are known
+     * @param host everything a mod can call where it is going to run
+     */
+    public ClassRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
+        super(ASM9);
+        this.modId = modId;
+        this.home = "ultimateloader/gone/" + modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/";
+        this.helper = home + "Gone";
+        this.names = names;
+        this.source = source;
+        this.host = host;
+        this.notes = notes;
+        this.standIns = new StandIns(home, this);
+        this.wide = new GameIndex(new OwnClasses(), host.asSource());
+        this.shapes = new Shapes(wide, helper);
+    }
+
+    /** The mod's classes and the stand-ins, as they will look in the new game. */
+    private final class OwnClasses implements GameIndex.Outlines {
+        @Override
+        public ClassInfo outline(String name) {
+            ClassInfo old = own.contains(name) ? before.get(name)
+                    : standIns.isStandIn(name) && source != null ? source.get(name.substring(home.length())) : null;
+            if (old == null) return null;
+            List<String> interfaces = new ArrayList<>();
+            for (String i : old.interfaces) interfaces.add(map(i));
+            return old.under(name, old.superName == null ? null : map(old.superName), interfaces);
+        }
+
+        @Override
+        public byte[] find(String name) {
+            return null;
+        }
+
+        @Override
+        public Set<String> names() {
+            return own;
+        }
+    }
+
+    public Rewritten rewrite(final Map<String, byte[]> classes) {
+        own = classes.keySet();
+        ClassSource mod = new ClassSource() {
+            @Override
+            public byte[] find(String name) {
+                return classes.get(name);
+            }
+
+            @Override
+            public Set<String> names() {
+                return classes.keySet();
+            }
+        };
+        before = source == null ? new GameIndex(mod) : new GameIndex(mod, source.asSource());
+        Map<String, ClassNode> nodes = new LinkedHashMap<>();
+        Map<String, byte[]> result = new LinkedHashMap<>();
+        for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
+            try {
+                ClassNode node = new ClassNode();
+                new ClassReader(entry.getValue()).accept(new OneClass(node), 0);
+                nodes.put(entry.getKey(), node);
+            } catch (RuntimeException e) {
+                // Not a class any Java can read. Leave it be, as the original loader would.
+                notes.add(Notes.Kind.METHOD, entry.getKey() + " (" + e + ")");
+                result.put(entry.getKey(), entry.getValue());
+            }
+        }
+        result.putAll(standIns.write(source, wide, shapes));
+        MethodGuard guard = new MethodGuard(nodes, result, host, helper, modId, notes);
+        for (ClassNode node : nodes.values()) {
+            guard.check(node);
+            ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            node.accept(writer);
+            result.put(node.name, writer.toByteArray());
+        }
+        result.put(helper, helperClass());
+        return new Rewritten(result, open);
+    }
+
+    private byte[] helperClass() {
+        final String original = Type.getInternalName(Gone.class);
+        try (InputStream in = Gone.class.getResourceAsStream("Gone.class")) {
+            ClassWriter writer = new ClassWriter(0);
+            new ClassReader(Files2.readAll(in)).accept(new ClassRemapper(writer, new Remapper(ASM9) {
+                @Override
+                public String map(String name) {
+                    return name.equals(original) ? helper : name;
+                }
+            }), 0);
+            return writer.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("The loader file is damaged.", e);
+        }
+    }
+
+    // Names.
+
+    @Override
+    public String map(String name) {
+        if (own.contains(name)) return name;
+        String there = names.cls(name);
+        if (there != null) return there;
+        if (quiet) return OBJECT;
+        notes.add(Notes.Kind.CLASS, name);
+        return standIns.nameFor(name);
+    }
+
+    /** Type notes for reflection. Something missing in there is no reason to put up a stand-in. */
+    @Override
+    public String mapSignature(String signature, boolean typeSignature) {
+        boolean before = quiet;
+        quiet = true;
+        try {
+            return super.mapSignature(signature, typeSignature);
+        } catch (RuntimeException e) {
+            return null; // broken by an obfuscator, and nothing depends on it
+        } finally {
+            quiet = before;
+        }
+    }
+
+    @Override
+    public String mapMethodName(String owner, String name, String desc) {
+        Target above = own.contains(owner) ? overrides(owner, name, desc) : null;
+        return above == null || above == GONE ? name : above.name;
+    }
+
+    /** The game method a class takes the place of, as it is in the new game. Null when it is the mod's own idea. */
+    Target overrides(String owner, String name, String desc) {
+        if (name.charAt(0) == '<') return null;
+        String unknownParent = null;
+        for (ClassInfo above : before.lineage(owner)) {
+            if (GameIndex.isJavas(above.name)) continue;
+            if (own.contains(above.name)) {
+                for (String parent : above.parents()) {
+                    if (unknownParent == null && !own.contains(parent) && !GameIndex.isJavas(parent) && before.get(parent) == null) unknownParent = parent;
+                }
+                continue;
+            }
+            MemberInfo method = above.methods.get(name + desc);
+            if (method == null || method.isPrivate() || method.isStatic()) continue;
+            Target there = names.method(above.name, name, desc);
+            return there == null ? GONE : there;
+        }
+        if (unknownParent == null || !isId(name)) return null;
+        Target there = names.method(unknownParent, name, desc);
+        return there == null ? GONE : there;
+    }
+
+    /** Whether a name is one of the numbers Fabric and Forge hand out, and so can only mean the game's. */
+    static boolean isId(String name) {
+        return name.matches("(?:method|field|comp)_\\d+|(?:func|field)_\\d+_\\w*|[mf]_\\d+_");
+    }
+
+    // Finding the other end of a call.
+
+    /** An instruction that has the same effect on the stack as the one it replaces. */
+    private static final class Call {
+        final int opcode;
+        final String owner;
+        final String name;
+        final String desc;
+        final boolean itf;
+        /** Gives back the finished object instead of filling in one that was already there. */
+        final boolean makes;
+
+        Call(int opcode, String owner, String name, String desc, boolean itf, boolean makes) {
+            this.opcode = opcode;
+            this.owner = owner;
+            this.name = name;
+            this.desc = desc;
+            this.itf = itf;
+            this.makes = makes;
+        }
+    }
+
+    /** The class outside the mod that a member is looked up in: the one declaring it if that can be seen, else the nearest. */
+    private String outside(String owner, String member, boolean method) {
+        String nearest = null;
+        for (ClassInfo above : before.lineage(owner)) {
+            if (own.contains(above.name)) {
+                for (String parent : above.parents()) {
+                    if (nearest == null && !own.contains(parent) && !parent.equals(OBJECT)) nearest = parent;
+                }
+                continue;
+            }
+            if ((method ? above.methods : above.fields).containsKey(member)) return above.name;
+        }
+        return nearest == null ? owner : nearest;
+    }
+
+    /** The mod's own class that declares a member, or null. */
+    private String inside(String owner, String member, boolean method) {
+        if (!own.contains(owner)) return null;
+        for (ClassInfo above : before.lineage(owner)) {
+            if (!own.contains(above.name)) {
+                if ((method ? above.methods : above.fields).containsKey(member)) return null;
+                continue;
+            }
+            if ((method ? above.methods : above.fields).containsKey(member)) return above.name;
+        }
+        return null;
+    }
+
+    private static Type[] arguments(String desc) {
+        return Type.getArgumentTypes(desc);
+    }
+
+    /** Rewrites one class. */
+    private final class OneClass extends ClassRemapper {
+        private final ClassNode node;
+        private String name;
+        private String superName;
+        private String newSuper;
+        private boolean itf;
+        private final Set<String> declared = new HashSet<>();
+        private final List<String[]> forwards = new ArrayList<>();
+        private final Map<String, String> added = new HashMap<>();
+
+        OneClass(ClassNode node) {
+            super(ASM9, node, ClassRewriter.this);
+            this.node = node;
+        }
+
+        @Override
+        public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+            this.name = name;
+            this.superName = superName;
+            this.className = name;
+            itf = (access & ACC_INTERFACE) != 0;
+            newSuper = superName == null ? null : map(superName);
+            List<String> newInterfaces = new ArrayList<>();
+            ClassInfo parent = newSuper == null ? null : wide.get(newSuper);
+            if (!itf && parent != null && parent.isInterface()) {
+                newInterfaces.add(newSuper);
+                newSuper = OBJECT;
+            } else if (parent != null && parent.isFinal() && !own.contains(newSuper)) {
+                open.add(newSuper);
+            }
+            if (interfaces != null) {
+                for (String i : interfaces) {
+                    String there = map(i);
+                    if (standIns.covers(i)) standIns.usedAsInterface(i);
+                    ClassInfo info = wide.get(there);
+                    if (info == null || info.isInterface()) {
+                        if (!newInterfaces.contains(there)) newInterfaces.add(there);
+                    } else if (!itf && OBJECT.equals(newSuper)) {
+                        newSuper = there;
+                    } else {
+                        notes.add(Notes.Kind.CLASS, i);
+                    }
+                }
+            }
+            cv.visit(version, access, name, mapSignature(signature, false), newSuper, newInterfaces.toArray(new String[0]));
+        }
+
+        @Override
+        public void visitInnerClass(String name, String outer, String inner, int access) {
+            quiet = true;
+            try {
+                if (own.contains(name) || !map(name).equals(OBJECT)) super.visitInnerClass(name, outer, inner, access);
+            } finally {
+                quiet = false;
+            }
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String method, String desc, String signature, String[] exceptions) {
+            boolean canOverride = (access & (ACC_STATIC | ACC_PRIVATE)) == 0;
+            Target above = canOverride ? overrides(name, method, desc) : null;
+            String newName = above == null || above == GONE ? method : above.name;
+            String newDesc = mapMethodDesc(desc);
+            declared.add(newName + newDesc);
+            if (above != null && above != GONE) {
+                if (!above.desc.equals(newDesc)) forwards.add(new String[] {newName, newDesc, above.desc});
+                MemberInfo there = wide.method(above.owner, above.name, above.desc);
+                if (there != null && there.isFinal()) open(there);
+            }
+            MethodVisitor mv = cv.visitMethod(access, newName, newDesc, mapSignature(signature, false), exceptions == null ? null : mapTypes(exceptions));
+            return new Body(mv, method);
+        }
+
+        @Override
+        public void visitEnd() {
+            for (String[] forward : forwards) {
+                if (declared.add(forward[0] + forward[2])) forward(forward[0], forward[1], forward[2]);
+            }
+            super.visitEnd();
+            if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+        }
+
+        /** The game calls the new shape, and this passes it on to what the mod wrote for the old one. */
+        private void forward(String method, String desc, String newDesc) {
+            Type result = Type.getReturnType(newDesc);
+            MethodVisitor mv = cv.visitMethod(ACC_PUBLIC | ACC_SYNTHETIC, method, newDesc, null, null);
+            mv.visitCode();
+            mv.visitVarInsn(ALOAD, 0);
+            shapes.push(mv, arguments(newDesc), 1, arguments(desc));
+            mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            shapes.convert(mv, Type.getReturnType(desc), result);
+            mv.visitInsn(result.getOpcode(IRETURN));
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+            notes.add(Notes.Kind.FITTED, name + "." + method + desc);
+        }
+
+        /** Adds a private static method once per key and returns its name. */
+        private String add(String key, String desc, java.util.function.Consumer<MethodVisitor> body) {
+            String known = added.get(key);
+            if (known != null) return known;
+            String method = "ultimateloader$" + added.size();
+            added.put(key, method);
+            MethodVisitor mv = cv.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, method, desc, null, null);
+            mv.visitCode();
+            body.accept(mv);
+            mv.visitInsn(Type.getReturnType(desc).getOpcode(IRETURN));
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+            return method;
+        }
+
+        private void open(MemberInfo member) {
+            if (own.contains(member.owner.name) || GameIndex.isJavas(member.owner.name)) return;
+            boolean reachable = member.isPublic() || (member.access & ACC_PROTECTED) != 0 && wide.isKind(newSuper == null ? name : newSuper, member.owner.name);
+            boolean replaced = member.isFinal() && declared.contains(member.name + member.desc);
+            if (!reachable || replaced) {
+                open.add(member.owner.name + "." + member.name + (member.desc.startsWith("(") ? member.desc : ""));
+            }
+            openClass(member.owner);
+        }
+
+        private void openClass(ClassInfo info) {
+            if (info != null && (info.access & ACC_PUBLIC) == 0 && !own.contains(info.name) && !standIns.isStandIn(info.name)
+                    && !GameIndex.isJavas(info.name)) {
+                open.add(info.name);
+            }
+        }
+
+        private Call missing(boolean isStatic, String self, String owner, String method, String desc, String newDesc) {
+            notes.add(Notes.Kind.CALL, owner + "." + method + desc);
+            String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
+            String key = "gone " + owner + "." + method + full;
+            String added = add(key, full, mv -> {
+                mv.visitLdcInsn(modId);
+                mv.visitLdcInsn(owner.replace('/', '.') + "." + method);
+                mv.visitMethodInsn(INVOKESTATIC, helper, "missing", "(Ljava/lang/String;Ljava/lang/String;)V", false);
+                Shapes.empty(mv, Type.getReturnType(newDesc));
+            });
+            return new Call(INVOKESTATIC, name, added, full, itf, false);
+        }
+
+        /** Where a call goes now. What comes back takes and gives exactly what the original did. */
+        private Call resolve(int opcode, String owner, String method, String desc, boolean isInterface) {
+            String newDesc = mapMethodDesc(desc);
+            if (owner.charAt(0) == '[' || GameIndex.isJavas(owner)) {
+                return new Call(opcode, owner.charAt(0) == '[' ? mapType(owner) : owner, method, newDesc, isInterface, false);
+            }
+            String mine = inside(owner, method + desc, true);
+            if (mine != null) return new Call(opcode, owner, mapMethodName(mine, method, desc), newDesc, isInterface, false);
+            boolean isStatic = opcode == INVOKESTATIC;
+            String from = outside(owner, method + desc, true);
+            String there = opcode == INVOKESPECIAL && owner.equals(superName) ? newSuper : map(owner);
+            if (GameIndex.isJavas(from)) return new Call(opcode, there, method, newDesc, isInterface, false);
+            map(from);
+            if (standIns.covers(from)) {
+                standIns.usedMethod(from, isStatic, isInterface, method, newDesc);
+                return new Call(opcode, there, method, newDesc, isInterface, false);
+            }
+            Target target = names.method(from, method, desc);
+            if (target == null) return missing(isStatic, opcode == INVOKESPECIAL ? name : there, from, method, desc, newDesc);
+            MemberInfo found = wide.method(there, target.name, newDesc);
+            if (found == null && !target.desc.equals(newDesc)) found = wide.method(there, target.name, target.desc);
+            if (found == null) {
+                if (!wide.isComplete(there)) return new Call(opcode, there, target.name, newDesc, isInterface, false);
+                found = onlyOneNamed(there, target.name, isStatic);
+            }
+            boolean special = opcode == INVOKESPECIAL;
+            if (found == null || isStatic && !found.isStatic() || special && found.isAbstract()) {
+                return missing(isStatic, special ? name : there, from, method, desc, newDesc);
+            }
+            open(found);
+            ClassInfo info = wide.get(there);
+            openClass(info);
+            boolean nowInterface = info != null && info.isInterface();
+            int fitting = found.isStatic() ? INVOKESTATIC : special ? INVOKESPECIAL : nowInterface ? INVOKEINTERFACE : INVOKEVIRTUAL;
+            if (found.isStatic() && nowInterface && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+            if (found.desc.equals(newDesc) && found.isStatic() == isStatic) {
+                return new Call(fitting, there, found.name, newDesc, nowInterface, false);
+            }
+            notes.add(Notes.Kind.FITTED, from + "." + method + desc);
+            String self = special ? name : there;
+            String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
+            MemberInfo to = found;
+            String added = add(fitting + there + "." + found + " " + full, full, mv -> {
+                if (!to.isStatic()) mv.visitVarInsn(ALOAD, 0);
+                shapes.push(mv, arguments(newDesc), isStatic ? 0 : 1, arguments(to.desc));
+                mv.visitMethodInsn(fitting, there, to.name, to.desc, nowInterface);
+                shapes.convert(mv, Type.getReturnType(to.desc), Type.getReturnType(newDesc));
+            });
+            return new Call(INVOKESTATIC, name, added, full, itf, false);
+        }
+
+        private MemberInfo onlyOneNamed(String owner, String method, boolean isStatic) {
+            MemberInfo only = null;
+            for (ClassInfo above : wide.lineage(owner)) {
+                for (MemberInfo candidate : above.methodsNamed(method)) {
+                    if (candidate.isStatic() != isStatic) continue;
+                    if (only != null && !only.desc.equals(candidate.desc)) return null;
+                    if (only == null) only = candidate;
+                }
+            }
+            return only;
+        }
+
+        /** A call to {@code new}. */
+        private Call resolveNew(String owner, String desc) {
+            String newDesc = mapMethodDesc(desc);
+            if (own.contains(owner) || GameIndex.isJavas(owner)) return new Call(INVOKESPECIAL, owner, "<init>", newDesc, false, false);
+            String there = map(owner);
+            if (standIns.covers(owner)) {
+                standIns.usedMethod(owner, false, false, "<init>", newDesc);
+                ClassInfo outline = wide.get(there);
+                if (outline == null || !outline.isAbstract()) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
+            }
+            ClassInfo info = wide.get(there);
+            if (info == null) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
+            MemberInfo found = constructor(info, owner, desc, newDesc);
+            String made = newDesc.substring(0, newDesc.indexOf(')') + 1) + "L" + there + ";";
+            if (found == null || info.isInterface() || info.isAbstract()) {
+                Call gone = missing(true, there, owner, "<init>", desc, made);
+                return new Call(INVOKESTATIC, gone.owner, gone.name, gone.desc, gone.itf, true);
+            }
+            openClass(info);
+            open(found);
+            if (found.desc.equals(newDesc)) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
+            notes.add(Notes.Kind.FITTED, owner + ".<init>" + desc);
+            String added = add("new " + found + " " + made, made, mv -> {
+                mv.visitTypeInsn(NEW, there);
+                mv.visitInsn(DUP);
+                shapes.push(mv, arguments(newDesc), 0, arguments(found.desc));
+                mv.visitMethodInsn(INVOKESPECIAL, there, "<init>", found.desc, false);
+            });
+            return new Call(INVOKESTATIC, name, added, made, itf, true);
+        }
+
+        private MemberInfo constructor(ClassInfo info, String owner, String desc, String newDesc) {
+            MemberInfo found = info.methods.get("<init>" + newDesc);
+            if (found != null) return found;
+            Target target = names.method(owner, "<init>", desc);
+            if (target != null && (found = info.methods.get("<init>" + target.desc)) != null) return found;
+            found = shapes.closestConstructor(info, arguments(newDesc));
+            if (found == null) return null;
+            int used = 0;
+            for (int from : shapes.match(arguments(newDesc), arguments(found.desc))) used += from >= 0 ? 1 : 0;
+            // One that has no use for anything the mod hands it is another constructor altogether.
+            return used == 0 && arguments(newDesc).length > 0 && arguments(found.desc).length > 0 ? null : found;
+        }
+
+        private Handle handle(Handle handle) {
+            int tag = handle.getTag();
+            if (tag <= H_PUTSTATIC) return (Handle) mapValue(handle);
+            Call call;
+            if (tag == H_NEWINVOKESPECIAL) {
+                call = resolveNew(handle.getOwner(), handle.getDesc());
+                if (!call.makes) return new Handle(H_NEWINVOKESPECIAL, call.owner, "<init>", call.desc, false);
+            } else {
+                int opcode = tag == H_INVOKESTATIC ? INVOKESTATIC : tag == H_INVOKESPECIAL ? INVOKESPECIAL
+                        : tag == H_INVOKEINTERFACE ? INVOKEINTERFACE : INVOKEVIRTUAL;
+                call = resolve(opcode, handle.getOwner(), handle.getName(), handle.getDesc(), handle.isInterface());
+            }
+            int newTag = call.opcode == INVOKESTATIC ? H_INVOKESTATIC : call.opcode == INVOKESPECIAL ? H_INVOKESPECIAL
+                    : call.opcode == INVOKEINTERFACE ? H_INVOKEINTERFACE : H_INVOKEVIRTUAL;
+            return new Handle(newTag, call.owner, call.name, call.desc, call.itf);
+        }
+
+        /** Rewrites one method. */
+        private final class Body extends MethodRemapper {
+            private final boolean isConstructor;
+            /** Objects made with {@code new} whose constructor has not run yet, by class. */
+            private final Map<String, Integer> unfinished = new HashMap<>();
+
+            Body(MethodVisitor next, String method) {
+                super(ASM9, next, ClassRewriter.this);
+                this.isConstructor = method.equals("<init>");
+            }
+
+            @Override
+            public void visitTypeInsn(int opcode, String type) {
+                if (opcode == NEW) {
+                    unfinished.merge(type, 1, Integer::sum);
+                    ClassInfo info = own.contains(type) ? null : wide.get(map(type));
+                    if (info != null && (info.isInterface() || info.isAbstract())) {
+                        mv.visitTypeInsn(NEW, OBJECT); // cannot be made any more, see resolveNew
+                        return;
+                    }
+                    openClass(info);
+                }
+                super.visitTypeInsn(opcode, type);
+            }
+
+            @Override
+            public void visitMethodInsn(int opcode, String owner, String method, String desc, boolean isInterface) {
+                if (!method.equals("<init>")) {
+                    emit(resolve(opcode, owner, method, desc, isInterface));
+                    return;
+                }
+                boolean parentCall = isConstructor && unfinished.getOrDefault(owner, 0) == 0 && (owner.equals(superName) || owner.equals(name));
+                if (parentCall) {
+                    parent(owner, desc);
+                    return;
+                }
+                unfinished.merge(owner, -1, Integer::sum);
+                Call call = resolveNew(owner, desc);
+                emit(call);
+                if (call.makes) {
+                    // Two unfinished objects lie under the finished one. Take them away.
+                    mv.visitInsn(SWAP);
+                    mv.visitInsn(POP);
+                    mv.visitInsn(SWAP);
+                    mv.visitInsn(POP);
+                }
+            }
+
+            private void emit(Call call) {
+                mv.visitMethodInsn(call.opcode, call.owner, call.name, call.desc, call.itf);
+            }
+
+            /** {@code this(...)} or {@code super(...)}. The arguments are already on the stack, above an unfinished {@code this}. */
+            private void parent(String owner, String desc) {
+                String newDesc = mapMethodDesc(desc);
+                String there = own.contains(owner) ? owner : newSuper;
+                if (standIns.covers(owner)) standIns.usedMethod(owner, false, false, "<init>", newDesc);
+                ClassInfo info = own.contains(owner) || standIns.covers(owner) ? null : wide.get(there);
+                MemberInfo found = info == null ? null : constructor(info, owner, desc, newDesc);
+                if (info != null && found == null) found = shapes.closestConstructor(info, arguments(newDesc));
+                if (found == null || found.desc.equals(newDesc)) {
+                    if (found != null) open(found);
+                    mv.visitMethodInsn(INVOKESPECIAL, there, "<init>", newDesc, false);
+                    return;
+                }
+                open(found);
+                notes.add(Notes.Kind.FITTED, owner + ".<init>" + desc);
+                Type[] have = arguments(newDesc);
+                Type[] need = arguments(found.desc);
+                String packDesc = newDesc.substring(0, newDesc.indexOf(')') + 1) + "[Ljava/lang/Object;";
+                String pack = add("pack " + packDesc, packDesc, m -> Shapes.pack(m, have));
+                mv.visitMethodInsn(INVOKESTATIC, name, pack, packDesc, itf);
+                int[] from = shapes.match(have, need);
+                for (int n = 0; n < need.length; n++) {
+                    if (from[n] < 0) {
+                        Shapes.empty(mv, need[n]);
+                    } else {
+                        mv.visitInsn(DUP);
+                        mv.visitIntInsn(SIPUSH, from[n]);
+                        mv.visitInsn(AALOAD);
+                        Shapes.unpack(mv, have[from[n]]);
+                        shapes.convert(mv, have[from[n]], need[n]);
+                    }
+                    // Keep the packed arguments on top.
+                    if (need[n].getSize() == 2) {
+                        mv.visitInsn(DUP2_X1);
+                        mv.visitInsn(POP2);
+                    } else {
+                        mv.visitInsn(SWAP);
+                    }
+                }
+                mv.visitInsn(POP);
+                mv.visitMethodInsn(INVOKESPECIAL, there, "<init>", found.desc, false);
+            }
+
+            @Override
+            public void visitFieldInsn(int opcode, String owner, String field, String desc) {
+                boolean isStatic = opcode == GETSTATIC || opcode == PUTSTATIC;
+                boolean reads = opcode == GETSTATIC || opcode == GETFIELD;
+                String type = mapDesc(desc);
+                if (GameIndex.isJavas(owner) || inside(owner, field, false) != null) {
+                    mv.visitFieldInsn(opcode, owner, field, type);
+                    return;
+                }
+                String from = outside(owner, field, false);
+                String there = map(owner);
+                map(from);
+                if (standIns.covers(from)) {
+                    standIns.usedField(from, isStatic, field, type);
+                    mv.visitFieldInsn(opcode, there, field, type);
+                    return;
+                }
+                Target target = names.field(from, field, desc);
+                MemberInfo found = null;
+                if (target != null) {
+                    for (ClassInfo above : wide.lineage(there)) {
+                        found = above.fields.get(target.name);
+                        if (found != null) break;
+                    }
+                    if (found == null && !wide.isComplete(there)) {
+                        mv.visitFieldInsn(opcode, there, target.name, type);
+                        return;
+                    }
+                }
+                Type old = Type.getType(type);
+                Type now = found == null ? null : Type.getType(found.desc);
+                if (found == null || found.isStatic() != isStatic || !reads && !shapes.converts(old, now)) {
+                    notes.add(Notes.Kind.FIELD, from + "." + field);
+                    if (!reads) Shapes.drop(mv, old);
+                    if (!isStatic) mv.visitInsn(POP);
+                    if (reads) Shapes.empty(mv, old);
+                    return;
+                }
+                open(found);
+                if (!reads && found.isFinal()) open.add(found.owner.name + "." + found.name);
+                if (!reads) shapes.convert(mv, old, now);
+                mv.visitFieldInsn(opcode, there, found.name, found.desc);
+                if (reads) shapes.convert(mv, now, old);
+            }
+
+            @Override
+            public void visitInvokeDynamicInsn(String method, String desc, Handle bootstrap, Object... arguments) {
+                Object[] fixed = new Object[arguments.length];
+                for (int i = 0; i < arguments.length; i++) {
+                    fixed[i] = arguments[i] instanceof Handle ? handle((Handle) arguments[i]) : mapValue(arguments[i]);
+                }
+                String newDesc = mapMethodDesc(desc);
+                String newName = method;
+                Type made = Type.getReturnType(desc);
+                if (bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory") && made.getSort() == Type.OBJECT) {
+                    newName = lambda(method, made.getInternalName(), ((Type) arguments[0]).getDescriptor(), newDesc, fixed);
+                }
+                mv.visitInvokeDynamicInsn(newName, newDesc, (Handle) mapValue(bootstrap), fixed);
+            }
+
+            /** Fits a lambda to the interface it is for. Returns the name of the interface's method. */
+            private String lambda(String method, String itfOwner, String desc, String indyDesc, Object[] arguments) {
+                if (GameIndex.isJavas(itfOwner)) return method;
+                String newDesc = mapMethodDesc(desc);
+                if (own.contains(itfOwner)) return mapMethodName(itfOwner, method, desc);
+                String there = map(itfOwner);
+                if (standIns.covers(itfOwner)) {
+                    standIns.usedMethod(itfOwner, false, true, method, newDesc);
+                    return method;
+                }
+                Target target = names.method(outside(itfOwner, method + desc, true), method, desc);
+                MemberInfo found = target == null ? null : wide.method(there, target.name, newDesc);
+                if (found == null && target != null) found = wide.method(there, target.name, target.desc);
+                if (found == null || !found.isAbstract()) found = onlyAbstract(there);
+                if (found == null) return target == null ? method : target.name;
+                if (found.desc.equals(newDesc)) return found.name;
+                notes.add(Notes.Kind.FITTED, itfOwner + "." + method + desc);
+                Handle body = (Handle) arguments[1];
+                Type[] captured = arguments(indyDesc);
+                Type[] have = arguments(found.desc);
+                Type[] erased = arguments(newDesc);
+                Type exact = (Type) arguments[2];
+                String bridgeDesc = Type.getMethodDescriptor(Type.getReturnType(found.desc), join(captured, have));
+                String now = found.desc;
+                String added = add("lambda " + body + indyDesc + now, bridgeDesc, m -> {
+                    if (body.getTag() == H_NEWINVOKESPECIAL) {
+                        m.visitTypeInsn(NEW, body.getOwner());
+                        m.visitInsn(DUP);
+                    }
+                    int at = 0;
+                    for (Type c : captured) {
+                        m.visitVarInsn(c.getOpcode(ILOAD), at);
+                        at += c.getSize();
+                    }
+                    int[] from = shapes.match(have, erased);
+                    for (int n = 0; n < erased.length; n++) {
+                        Type wanted = exact.getArgumentTypes()[n];
+                        if (from[n] < 0) {
+                            Shapes.empty(m, wanted);
+                            continue;
+                        }
+                        int local = at;
+                        for (int i = 0; i < from[n]; i++) local += have[i].getSize();
+                        m.visitVarInsn(have[from[n]].getOpcode(ILOAD), local);
+                        shapes.convert(m, have[from[n]], erased[n]);
+                        shapes.convert(m, erased[n], wanted);
+                    }
+                    int tag = body.getTag();
+                    int opcode = tag == H_INVOKESTATIC ? INVOKESTATIC : tag == H_INVOKEINTERFACE ? INVOKEINTERFACE
+                            : tag == H_INVOKEVIRTUAL ? INVOKEVIRTUAL : INVOKESPECIAL;
+                    m.visitMethodInsn(opcode, body.getOwner(), body.getName(), body.getDesc(), body.isInterface());
+                    Type gives = tag == H_NEWINVOKESPECIAL ? Type.getObjectType(body.getOwner()) : Type.getReturnType(body.getDesc());
+                    shapes.convert(m, gives, Type.getReturnType(now));
+                });
+                arguments[0] = Type.getMethodType(now);
+                arguments[1] = new Handle(H_INVOKESTATIC, name, added, bridgeDesc, itf);
+                arguments[2] = Type.getMethodType(now);
+                return found.name;
+            }
+
+            private MemberInfo onlyAbstract(String owner) {
+                MemberInfo only = null;
+                for (ClassInfo above : wide.lineage(owner)) {
+                    for (MemberInfo method : above.methods.values()) {
+                        if (!method.isAbstract() || wide.get(OBJECT).methods.containsKey(method.name + method.desc)) continue;
+                        MemberInfo filled = wide.method(owner, method.name, method.desc);
+                        if (filled != null && !filled.isAbstract()) continue;
+                        if (only != null && !(only.name + only.desc).equals(method.name + method.desc)) return null;
+                        only = method;
+                    }
+                }
+                return only;
+            }
+
+            /** Mods look classes up by name too. */
+            @Override
+            public void visitLdcInsn(Object value) {
+                if (value instanceof String && ((String) value).matches("(?:net|com)[./](?:minecraft|mojang)[./][\\w./$]+")) {
+                    String text = (String) value;
+                    boolean dots = text.indexOf('/') < 0;
+                    String there = names.cls(text.replace('.', '/'));
+                    if (there != null) {
+                        mv.visitLdcInsn(dots ? there.replace('/', '.') : there);
+                        return;
+                    }
+                }
+                super.visitLdcInsn(value);
+            }
+        }
+    }
+
+    private static Type[] join(Type[] one, Type[] other) {
+        Type[] all = java.util.Arrays.copyOf(one, one.length + other.length);
+        System.arraycopy(other, 0, all, one.length, other.length);
+        return all;
+    }
+
+}

@@ -14,7 +14,7 @@ import java.util.Set;
 /** Answers questions about classes: does it exist, what does it have, where does a member come from. */
 public final class GameIndex {
     /** Sources that already know their classes by outline and need no class file read. */
-    interface Outlines extends ClassSource {
+    public interface Outlines extends ClassSource {
         ClassInfo outline(String name);
     }
 
@@ -25,6 +25,32 @@ public final class GameIndex {
     /** Earlier sources win. Java's own classes are always included, after all of them. */
     public GameIndex(ClassSource... sources) {
         this.sources = Arrays.asList(sources);
+    }
+
+    /** This index as one source among others for a wider one. */
+    public ClassSource asSource() {
+        return new Outlines() {
+            @Override
+            public ClassInfo outline(String name) {
+                return isJavas(name) ? null : get(name);
+            }
+
+            @Override
+            public byte[] find(String name) {
+                for (ClassSource source : sources) {
+                    byte[] content = source.find(name);
+                    if (content != null) return content;
+                }
+                return null;
+            }
+
+            @Override
+            public Set<String> names() {
+                Set<String> names = new HashSet<>();
+                for (ClassSource source : sources) names.addAll(source.names());
+                return names;
+            }
+        };
     }
 
     /** Returns null when no source has the class. */

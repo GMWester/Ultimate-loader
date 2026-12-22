@@ -79,6 +79,11 @@ public final class Fetcher {
                 URLConnection connection = url.openConnection();
                 connection.setConnectTimeout(15_000);
                 connection.setReadTimeout(30_000);
+                if (connection instanceof HttpURLConnection) {
+                    int code = ((HttpURLConnection) connection).getResponseCode();
+                    // Java hands over anything that answers as if it were the file, even when it is no web server.
+                    if (code == -1) throw new IOException("the answer did not come from a web server");
+                }
                 try (InputStream in = connection.getInputStream()) {
                     Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
                 }

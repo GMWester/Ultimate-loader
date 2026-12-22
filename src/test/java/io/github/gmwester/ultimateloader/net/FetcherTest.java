@@ -27,6 +27,7 @@ class FetcherTest {
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private volatile String body = "hello";
     private volatile int status = 200;
+    private volatile boolean speaksHttp = true;
 
     @BeforeEach
     void serve() throws IOException {
@@ -40,7 +41,7 @@ class FetcherTest {
                     requests.add(request.toString());
                     byte[] content = body.getBytes(StandardCharsets.UTF_8);
                     OutputStream out = socket.getOutputStream();
-                    out.write(("HTTP/1.1 " + status + " X\r\nContent-Length: " + content.length + "\r\nConnection: close\r\n\r\n")
+                    if (speaksHttp) out.write(("HTTP/1.1 " + status + " X\r\nContent-Length: " + content.length + "\r\nConnection: close\r\n\r\n")
                             .getBytes(StandardCharsets.ISO_8859_1));
                     out.write(content);
                 } catch (IOException e) {
@@ -91,6 +92,13 @@ class FetcherTest {
         server.close();
         MissingData e = assertThrows(MissingData.class, () -> new Fetcher(dir).get(url("/a.txt"), null, "a.txt", "the names for 1.20.1"));
         assertTrue(e.getMessage().startsWith("Could not download the names for 1.20.1 from 127.0.0.1"), e.getMessage());
+    }
+
+    @Test
+    void anAnswerThatIsNotFromAWebServerIsRefused() {
+        speaksHttp = false;
+        assertThrows(MissingData.class, () -> new Fetcher(dir).get(url("/a.txt"), null, "a.txt", "x"));
+        assertFalse(Files.exists(dir.resolve("a.txt")));
     }
 
     @Test

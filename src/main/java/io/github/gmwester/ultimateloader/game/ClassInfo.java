@@ -29,6 +29,21 @@ public final class ClassInfo {
         this.interfaces = interfaces;
     }
 
+    /** The same members, under other names for the class itself and its parents. */
+    public ClassInfo under(String name, String superName, List<String> interfaces) {
+        ClassInfo copy = new ClassInfo(name, access, superName, interfaces);
+        for (MemberInfo method : methods.values()) copy.addMethod(method.name, method.desc, method.access);
+        for (MemberInfo field : fields.values()) copy.addField(field.name, field.desc, field.access);
+        return copy;
+    }
+
+    public static ClassInfo of(org.objectweb.asm.tree.ClassNode node) {
+        ClassInfo info = new ClassInfo(node.name, node.access, node.superName, new ArrayList<>(node.interfaces));
+        for (org.objectweb.asm.tree.MethodNode method : node.methods) info.addMethod(method.name, method.desc, method.access);
+        for (org.objectweb.asm.tree.FieldNode field : node.fields) info.addField(field.name, field.desc, field.access);
+        return info;
+    }
+
     void addMethod(String name, String desc, int access) {
         methods.put(name + desc, new MemberInfo(this, name, desc, access));
     }
