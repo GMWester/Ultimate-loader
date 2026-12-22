@@ -2,6 +2,7 @@ package io.github.gmwester.ultimateloader.agent;
 
 import io.github.gmwester.ultimateloader.Main;
 import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.game.JarSet;
 import io.github.gmwester.ultimateloader.host.Host;
 import io.github.gmwester.ultimateloader.host.HostClasses;
 import io.github.gmwester.ultimateloader.link.NameMap;
@@ -10,6 +11,7 @@ import io.github.gmwester.ultimateloader.mod.ModFile;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
 import io.github.gmwester.ultimateloader.mod.ModReader;
 import io.github.gmwester.ultimateloader.names.Namespace;
+import io.github.gmwester.ultimateloader.net.FabricApi;
 import io.github.gmwester.ultimateloader.net.Fetcher;
 import io.github.gmwester.ultimateloader.net.GameFiles;
 import io.github.gmwester.ultimateloader.net.MissingData;
@@ -18,6 +20,8 @@ import io.github.gmwester.ultimateloader.report.Status;
 import io.github.gmwester.ultimateloader.translate.Evidence;
 import io.github.gmwester.ultimateloader.translate.ModTranslator;
 import io.github.gmwester.ultimateloader.translate.Notes;
+import io.github.gmwester.ultimateloader.translate.Origin;
+import io.github.gmwester.ultimateloader.translate.Rules;
 import io.github.gmwester.ultimateloader.util.Files2;
 import io.github.gmwester.ultimateloader.util.Json;
 import io.github.gmwester.ultimateloader.version.McVersion;
@@ -140,7 +144,7 @@ final class Translations {
             List<String> mixins = new ArrayList<>();
             for (ModInfo.MixinFile config : mod.mixins) mixins.add(config.file);
             boolean fits = missing.isEmpty() && Evidence.mixinsFit(decision.file().path(), mixins, game());
-            McVersion real = fits ? null : lowestThatFits(decision.file().path(), mod);
+            McVersion real = fits ? null : lowestThatFits(decision.file(), mod);
             Files.createDirectories(known.getParent());
             Files.write(known, (real == null ? "fits" : real.toString()).getBytes(StandardCharsets.UTF_8));
             return real;
@@ -149,18 +153,28 @@ final class Translations {
         }
     }
 
-    /** Authors put the version they worked with first, so the search starts at the low end of what a mod claims. */
-    private McVersion lowestThatFits(Path jar, ModInfo mod) throws MissingData {
+    /** Tries the likeliest versions and takes the one that has the most of what the mod uses. */
+    private McVersion lowestThatFits(ModFile file, ModInfo mod) throws MissingData {
         List<McVersion> claimed = mod.game.releases();
         claimed.remove(host.game);
-        if (claimed.isEmpty()) return null;
-        if (Universe.namesAtRuntime(mod.loader, claimed.get(0)) != Namespace.INTERMEDIARY) return claimed.get(0);
-        Set<String> ids = Evidence.ids(jar);
-        McVersion best = claimed.get(0);
+        List<McVersion> likely = new ArrayList<>();
+        for (McVersion hint : Origin.hints(file.fileName(), mod.version)) {
+            if (claimed.contains(hint)) likely.add(hint);
+        }
+        boolean ids = mod.loader.isFabricLike();
+        Set<String> used = ids ? Evidence.ids(file.path()) : Collections.<String>emptySet();
+        McVersion earliest = Origin.earliest(used);
+        if (earliest != null) {
+            for (McVersion version : claimed) {
+                if (version.compareTo(earliest) >= 0 && !likely.contains(version) && likely.size() < 5) likely.add(version);
+            }
+        }
+        // Authors tend to name the version they worked with first.
+        if (likely.isEmpty() && !claimed.isEmpty() && !mod.game.isUnknown()) likely.add(claimed.get(0));
+        McVersion best = null;
         int fewest = Integer.MAX_VALUE;
-        for (McVersion version : claimed.subList(0, Math.min(8, claimed.size()))) {
-            if (!Universe.isHidden(version)) break;
-            int absent = universe.absentIds(version, ids);
+        for (McVersion version : likely) {
+            int absent = ids && Universe.isHidden(version) && version.atLeast("1.14") ? universe.absentIds(version, used) : 0;
             if (absent < fewest) {
                 best = version;
                 fewest = absent;
@@ -168,6 +182,33 @@ final class Translations {
             if (absent == 0) break;
         }
         return best;
+    }
+
+    /** The game a mod was made for, and the Fabric API of that time, which is just as much part of what it relies on. */
+    private GameIndex source(ModInfo mod, McVersion version, Namespace names) throws MissingData {
+        GameIndex old = universe.game(version, names);
+        if (!mod.loader.isFabricLike()) return old;
+        try {
+            Path api = new FabricApi(new Fetcher(Fetcher.defaultCache())).forGame(version);
+            List<Path> jars = new ArrayList<>();
+            jars.add(api);
+            for (ModInfo identity : ModReader.read(api).identities()) {
+                for (String nested : identity.nestedJars) jars.add(unpack(api, nested));
+            }
+            return new GameIndex(old.asSource(), new JarSet(jars));
+        } catch (IOException e) {
+            return old;
+        }
+    }
+
+    /** Rules are written with Mojang's names, which exist from 1.14.4 on. */
+    private Rules rules(McVersion version, Namespace from, Namespace to) throws MissingData {
+        if (version.before("1.14.4") || host.game.before("1.14.4")) return null;
+        Namespace real = Namespace.MOJANG;
+        GameIndex old = universe.game(version, real);
+        GameIndex now = universe.game(host.game, real);
+        return Rules.load(old.asSource().names(), old, universe.between(real, version, from, version), now.asSource().names(), now,
+                universe.between(real, host.game, to, host.game));
     }
 
     private synchronized GameIndex game() throws MissingData {
@@ -200,9 +241,10 @@ final class Translations {
         Namespace from = Universe.namesAtRuntime(mod.loader, decision.madeFor());
         Namespace to = Universe.namesAtRuntime(host.loader, host.game);
         NameMap names = universe.between(from, decision.madeFor(), to, host.game);
-        GameIndex source = universe.game(decision.madeFor(), from);
+        GameIndex source = source(mod, decision.madeFor(), from);
+        Rules rules = rules(decision.madeFor(), from, to);
         Notes notes = new Notes();
-        ModTranslator.Result result = new ModTranslator(host, game(), present).translate(decision.file(), mod, names, source, out, notes);
+        ModTranslator.Result result = new ModTranslator(host, game(), present).translate(decision.file(), mod, names, source, rules, out, notes);
         Status status = notes.hasLosses() ? Status.PARTIAL : Status.TRANSLATED;
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("status", status.name());

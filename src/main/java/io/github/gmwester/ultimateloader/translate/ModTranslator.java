@@ -50,13 +50,16 @@ public final class ModTranslator {
         this.present = present;
     }
 
-    /** @param source the game the mod was made for, or null when it could not be had */
-    public Result translate(ModFile file, ModInfo mod, NameMap names, GameIndex source, Path out, Notes notes) throws IOException {
+    /**
+     * @param source the game the mod was made for, or null when it could not be had
+     * @param rules hand-written replacements, or null
+     */
+    public Result translate(ModFile file, ModInfo mod, NameMap names, GameIndex source, Rules rules, Path out, Notes notes) throws IOException {
         Result result = new Result();
         Files.createDirectories(out.toAbsolutePath().getParent());
         Path part = Files.createTempFile(out.toAbsolutePath().getParent(), "translating-", ".part");
         try {
-            write(file.path(), mod, names, source, part, result, notes);
+            write(file.path(), mod, names, source, rules, part, result, notes);
             Files.move(part, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(part);
@@ -64,7 +67,7 @@ public final class ModTranslator {
         return result;
     }
 
-    private void write(Path in, ModInfo mod, NameMap names, GameIndex source, Path out, Result result, Notes notes) throws IOException {
+    private void write(Path in, ModInfo mod, NameMap names, GameIndex source, Rules rules, Path out, Result result, Notes notes) throws IOException {
         Map<String, byte[]> classes = new LinkedHashMap<>();
         Map<String, byte[]> others = new LinkedHashMap<>();
         read(in, classes, others);
@@ -72,7 +75,7 @@ public final class ModTranslator {
         List<String> configs = new ArrayList<>();
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
         MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rewrite(configs, classes, others);
-        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rewrite(prepared.classes);
+        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(rules).rewrite(prepared.classes);
         others = prepared.resources;
         result.open.addAll(rewritten.open);
         if (mod.accessRules != null && others.containsKey(mod.accessRules) && mod.loader.isFabricLike()) {
@@ -82,7 +85,7 @@ public final class ModTranslator {
         List<String> nested = new ArrayList<>();
         for (String jar : mod.nestedJars) {
             byte[] content = others.remove(jar);
-            byte[] translated = content == null ? null : nested(content, mod, names, source, result, notes);
+            byte[] translated = content == null ? null : nested(content, mod, names, source, rules, result, notes);
             if (translated != null) {
                 others.put(jar, translated);
                 nested.add(jar);
@@ -144,7 +147,7 @@ public final class ModTranslator {
     }
 
     /** A jar inside the mod's jar. Returns null when it is not needed here. */
-    private byte[] nested(byte[] content, ModInfo outer, NameMap names, GameIndex source, Result result, Notes notes) throws IOException {
+    private byte[] nested(byte[] content, ModInfo outer, NameMap names, GameIndex source, Rules rules, Result result, Notes notes) throws IOException {
         Path in = Files.createTempFile("nested-", ".jar");
         Path out = Files.createTempFile("nested-", ".jar");
         try {
@@ -156,7 +159,7 @@ public final class ModTranslator {
             }
             if (mod == null) return content;
             if (present.contains(mod.id)) return null;
-            write(in, mod, names, source, out, result, notes);
+            write(in, mod, names, source, rules, out, result, notes);
             return Files.readAllBytes(out);
         } finally {
             Files.deleteIfExists(in);

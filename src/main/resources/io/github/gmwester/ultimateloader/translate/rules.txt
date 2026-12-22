@@ -1,0 +1,60 @@
+# What to use instead of things that were replaced, in Mojang's names.
+#
+#   OLD -> NEW            use NEW where OLD is missing. "<->" works both ways.
+#   A | B                 the first that exists is used
+#   new Class(types)      a constructor
+#   Class.name(types)     a method. Without the types: a field, or else every method of that name
+#   class Old -> New      a class that was folded into another
+#
+# A rule is skipped when either side does not exist, so versions are never mentioned.
+
+# Identifiers: made by functions since 1.21, called Identifier since 1.21.11.
+new ResourceLocation(String) | new Identifier(String) <-> ResourceLocation.parse(String) | Identifier.parse(String)
+new ResourceLocation(String, String) | new Identifier(String, String) <-> ResourceLocation.fromNamespaceAndPath(String, String) | Identifier.fromNamespaceAndPath(String, String)
+ResourceLocation.withDefaultNamespace(String) -> new ResourceLocation(String)
+
+# Texts: classes until 1.18, functions since 1.19.
+class TextComponent -> MutableComponent
+class TranslatableComponent -> MutableComponent
+class KeybindComponent -> MutableComponent
+new TextComponent(String) <-> Component.literal(String)
+new TranslatableComponent(String) <-> Component.translatable(String)
+new TranslatableComponent(String, Object[]) <-> Component.translatable(String, Object[])
+new KeybindComponent(String) <-> Component.keybind(String)
+TextComponent.EMPTY <-> CommonComponents.EMPTY
+
+# Registries: moved out of Registry in 1.19.3.
+Registry.BLOCK <-> BuiltInRegistries.BLOCK
+Registry.ITEM <-> BuiltInRegistries.ITEM
+Registry.ENTITY_TYPE <-> BuiltInRegistries.ENTITY_TYPE
+Registry.BLOCK_ENTITY_TYPE <-> BuiltInRegistries.BLOCK_ENTITY_TYPE
+Registry.FLUID <-> BuiltInRegistries.FLUID
+Registry.SOUND_EVENT <-> BuiltInRegistries.SOUND_EVENT
+Registry.MOB_EFFECT <-> BuiltInRegistries.MOB_EFFECT
+Registry.POTION <-> BuiltInRegistries.POTION
+Registry.PARTICLE_TYPE <-> BuiltInRegistries.PARTICLE_TYPE
+Registry.MENU <-> BuiltInRegistries.MENU
+Registry.RECIPE_TYPE <-> BuiltInRegistries.RECIPE_TYPE
+Registry.RECIPE_SERIALIZER <-> BuiltInRegistries.RECIPE_SERIALIZER
+Registry.ATTRIBUTE <-> BuiltInRegistries.ATTRIBUTE
+Registry.STAT_TYPE <-> BuiltInRegistries.STAT_TYPE
+Registry.CUSTOM_STAT <-> BuiltInRegistries.CUSTOM_STAT
+Registry.VILLAGER_PROFESSION <-> BuiltInRegistries.VILLAGER_PROFESSION
+Registry.VILLAGER_TYPE <-> BuiltInRegistries.VILLAGER_TYPE
+Registry.POINT_OF_INTEREST_TYPE <-> BuiltInRegistries.POINT_OF_INTEREST_TYPE
+Registry.GAME_EVENT <-> BuiltInRegistries.GAME_EVENT
+Registry.FEATURE <-> BuiltInRegistries.FEATURE
+Registry.LOOT_CONDITION_TYPE <-> BuiltInRegistries.LOOT_CONDITION_TYPE
+Registry.LOOT_FUNCTION_TYPE <-> BuiltInRegistries.LOOT_FUNCTION_TYPE
+Registry.LOOT_POOL_ENTRY_TYPE <-> BuiltInRegistries.LOOT_POOL_ENTRY_TYPE
+Registry.REGISTRY <-> BuiltInRegistries.REGISTRY
+Registry.BLOCK_REGISTRY <-> Registries.BLOCK
+Registry.ITEM_REGISTRY <-> Registries.ITEM
+Registry.ENTITY_TYPE_REGISTRY <-> Registries.ENTITY_TYPE
+Registry.BIOME_REGISTRY <-> Registries.BIOME
+Registry.DIMENSION_REGISTRY <-> Registries.DIMENSION
+Registry.ENCHANTMENT_REGISTRY <-> Registries.ENCHANTMENT
+
+# The world an entity is in: a field until 1.19.4, a method since.
+Entity.level <-> Entity.level()
+Entity.onGround <-> Entity.onGround()

@@ -64,7 +64,7 @@ class ModTranslatorTest {
         Host host = new Host(McVersion.parse("1.21.1"), Loader.FABRIC, "0.16", Side.CLIENT, dir);
         ModTranslator translator = new ModTranslator(host, new GameIndex(newJar), java.util.Arrays.asList("fabric-api-base", "fabric"));
         Path out = dir.resolve("out.jar");
-        ModTranslator.Result result = translator.translate(file, info, names, new GameIndex(oldJar), out, notes);
+        ModTranslator.Result result = translator.translate(file, info, names, new GameIndex(oldJar), null, out, notes);
 
         Map<String, Object> json = Json.parseObject(text(out, "fabric.mod.json"));
         assertEquals("{fabric=*, other=*}", json.get("depends").toString());
