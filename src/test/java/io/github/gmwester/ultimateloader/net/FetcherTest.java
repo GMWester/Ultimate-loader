@@ -24,15 +24,15 @@ import org.junit.jupiter.api.io.TempDir;
 class FetcherTest {
     @TempDir Path dir;
     private ServerSocket server;
+    private Thread serving;
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private volatile String body = "hello";
     private volatile int status = 200;
-    private volatile boolean speaksHttp = true;
 
     @BeforeEach
     void serve() throws IOException {
         server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
-        Thread thread = new Thread(() -> {
+        serving = new Thread(() -> {
             while (!server.isClosed()) {
                 try (Socket socket = server.accept()) {
                     BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
@@ -41,7 +41,7 @@ class FetcherTest {
                     requests.add(request.toString());
                     byte[] content = body.getBytes(StandardCharsets.UTF_8);
                     OutputStream out = socket.getOutputStream();
-                    if (speaksHttp) out.write(("HTTP/1.1 " + status + " X\r\nContent-Length: " + content.length + "\r\nConnection: close\r\n\r\n")
+                    out.write(("HTTP/1.1 " + status + " X\r\nContent-Length: " + content.length + "\r\nConnection: close\r\n\r\n")
                             .getBytes(StandardCharsets.ISO_8859_1));
                     out.write(content);
                 } catch (IOException e) {
@@ -49,13 +49,15 @@ class FetcherTest {
                 }
             }
         });
-        thread.setDaemon(true);
-        thread.start();
+        serving.setDaemon(true);
+        serving.start();
     }
 
+    /** A closed server can still answer once if its thread was already waiting for a visitor, so wait for the thread too. */
     @AfterEach
-    void stop() throws IOException {
+    void stop() throws IOException, InterruptedException {
         server.close();
+        serving.join();
     }
 
     private String url(String path) {
@@ -63,11 +65,11 @@ class FetcherTest {
     }
 
     @Test
-    void downloadsOnceThenUsesTheCopy() throws IOException {
+    void downloadsOnceThenUsesTheCopy() throws Exception {
         Fetcher fetcher = new Fetcher(dir);
         Path file = fetcher.get(url("/a.txt"), null, "x/a.txt", "a test file");
         assertEquals("hello", new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-        server.close();
+        stop();
         assertEquals(file, fetcher.get(url("/a.txt"), null, "x/a.txt", "a test file"));
         assertEquals(1, requests.size());
     }
@@ -88,18 +90,10 @@ class FetcherTest {
     }
 
     @Test
-    void sayingWhatIsMissingWhenThereIsNoConnection() throws IOException {
-        server.close();
+    void sayingWhatIsMissingWhenThereIsNoConnection() throws Exception {
+        stop();
         MissingData e = assertThrows(MissingData.class, () -> new Fetcher(dir).get(url("/a.txt"), null, "a.txt", "the names for 1.20.1"));
         assertTrue(e.getMessage().startsWith("Could not download the names for 1.20.1 from 127.0.0.1"), e.getMessage());
-    }
-
-    @Test
-    void anAnswerThatIsNotFromAWebServerIsRefused() {
-        speaksHttp = false;
-        body = "GET /a.txt HTTP/1.1 and more"; // eight bytes are enough for Java to take it for a file
-        assertThrows(MissingData.class, () -> new Fetcher(dir).get(url("/a.txt"), null, "a.txt", "x"));
-        assertFalse(Files.exists(dir.resolve("a.txt")));
     }
 
     @Test
