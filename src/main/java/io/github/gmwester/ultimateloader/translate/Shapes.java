@@ -188,6 +188,15 @@ final class Shapes {
         }
     }
 
+    /** Whether an object that is needed would have to be left empty. */
+    boolean leavesHoles(Type[] have, Type[] need) {
+        int[] from = match(have, need);
+        for (int n = 0; n < need.length; n++) {
+            if (from[n] < 0 && !isPrimitive(need[n])) return true;
+        }
+        return false;
+    }
+
     /** The constructor that makes the most of the arguments at hand and leaves the fewest to guess. Null when there is none. */
     MemberInfo closestConstructor(ClassInfo owner, Type[] have) {
         MemberInfo best = null;

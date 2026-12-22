@@ -23,12 +23,15 @@ import java.util.TreeSet;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.MethodRemapper;
 import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
 
 /**
  * Rewrites a mod's classes so that they fit another game. Everything is given its new name. Where a
@@ -292,6 +295,8 @@ public final class ClassRewriter extends Remapper {
         private final Set<String> declared = new HashSet<>();
         private final List<String[]> forwards = new ArrayList<>();
         private final Map<String, String> added = new HashMap<>();
+        /** Methods that code outside the mod calls, by new name + desc. */
+        private final Set<String> entered = new HashSet<>();
 
         OneClass(ClassNode node) {
             super(ASM9, node, ClassRewriter.this);
@@ -342,7 +347,7 @@ public final class ClassRewriter extends Remapper {
 
         @Override
         public MethodVisitor visitMethod(int access, String method, String desc, String signature, String[] exceptions) {
-            boolean canOverride = (access & (ACC_STATIC | ACC_PRIVATE)) == 0;
+            boolean canOverride = (access & (ACC_STATIC | ACC_PRIVATE)) == 0 && method.charAt(0) != '<';
             Target above = canOverride ? overrides(name, method, desc) : null;
             String newName = above == null || above == GONE ? method : above.name;
             newName = renamed.getOrDefault(name + "." + method + desc, newName);
@@ -353,6 +358,7 @@ public final class ClassRewriter extends Remapper {
                 MemberInfo there = wide.method(above.owner, above.name, above.desc);
                 if (there != null && there.isFinal()) open(there);
             }
+            if (canOverride && (above != null || isAnswer(newName, newDesc))) entered.add(newName + newDesc);
             MethodVisitor mv = cv.visitMethod(access, newName, newDesc, mapSignature(signature, false), exceptions == null ? null : mapTypes(exceptions));
             return new Body(mv, method);
         }
@@ -363,6 +369,10 @@ public final class ClassRewriter extends Remapper {
                 if (declared.add(forward[0] + forward[2])) forward(forward[0], forward[1], forward[2]);
             }
             super.visitEnd();
+            for (MethodNode method : new ArrayList<>(node.methods)) {
+                boolean handler = isHandler(method);
+                if (handler || entered.contains(method.name + method.desc)) guard(method, handler);
+            }
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
         }
 
@@ -381,16 +391,106 @@ public final class ClassRewriter extends Remapper {
             notes.add(Notes.Kind.FITTED, name + "." + method + desc);
         }
 
+        /** Whether a method is there for a class or interface outside the mod that is not Java's. */
+        private boolean isAnswer(String method, String desc) {
+            for (ClassInfo above : wide.lineage(name)) {
+                if (own.contains(above.name) || GameIndex.isJavas(above.name) || standIns.isStandIn(above.name)) continue;
+                MemberInfo there = above.methods.get(method + desc);
+                if (there != null && !there.isPrivate() && !there.isStatic()) return true;
+            }
+            return false;
+        }
+
+        /** Whether Mixin puts this method into the game. Only those where doing nothing, or passing a value on, is an answer. */
+        private boolean isHandler(MethodNode method) {
+            for (List<AnnotationNode> annotations : java.util.Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
+                if (annotations == null) continue;
+                for (AnnotationNode annotation : annotations) {
+                    if (annotation.desc.endsWith("/injection/Inject;")) return true;
+                    Type[] takes = arguments(method.desc);
+                    if (annotation.desc.matches(".*/(?:ModifyArg|ModifyVariable|ModifyConstant|ModifyExpressionValue|ModifyReturnValue);")
+                            && takes.length > 0 && takes[0].equals(Type.getReturnType(method.desc))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /** Moves a method's body aside and puts a call to it in its place that survives a failure. */
+        private void guard(MethodNode method, boolean handler) {
+            if ((method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0) return;
+            boolean isStatic = (method.access & ACC_STATIC) != 0;
+            Type result = Type.getReturnType(method.desc);
+            Type[] takes = arguments(method.desc);
+            MethodNode front = new MethodNode(method.access, method.name, method.desc, method.signature, method.exceptions.toArray(new String[0]));
+            front.visibleAnnotations = method.visibleAnnotations;
+            front.invisibleAnnotations = method.invisibleAnnotations;
+            front.visibleParameterAnnotations = method.visibleParameterAnnotations;
+            front.invisibleParameterAnnotations = method.invisibleParameterAnnotations;
+            front.visibleAnnotableParameterCount = method.visibleAnnotableParameterCount;
+            front.invisibleAnnotableParameterCount = method.invisibleAnnotableParameterCount;
+            method.visibleAnnotations = method.invisibleAnnotations = null;
+            method.visibleParameterAnnotations = method.invisibleParameterAnnotations = null;
+            method.signature = null;
+            method.name = Unique.prefix(modId, name) + "body$" + method.name;
+            method.access = ACC_PRIVATE | ACC_SYNTHETIC | method.access & ACC_STATIC;
+            front.visitCode();
+            safely(front, node.version, isStatic ? null : name, takes, name.replace('/', '.') + "." + front.name, () -> {
+                pass(front, isStatic, takes);
+                front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, name, method.name, method.desc, itf);
+                front.visitInsn(result.getOpcode(IRETURN));
+            }, () -> {
+                MemberInfo parent = isStatic || itf || handler ? null : wide.method(newSuper, front.name, front.desc);
+                if (parent != null && !parent.isAbstract() && !parent.isPrivate() && !parent.owner.isInterface()) {
+                    pass(front, false, takes);
+                    front.visitMethodInsn(INVOKESPECIAL, newSuper, front.name, front.desc, false);
+                } else if (handler && result.getSort() != Type.VOID) {
+                    front.visitVarInsn(takes[0].getOpcode(ILOAD), isStatic ? 0 : 1);
+                } else {
+                    Shapes.empty(front, result);
+                }
+                front.visitInsn(result.getOpcode(IRETURN));
+            });
+            front.visitMaxs(0, 0);
+            node.methods.add(front);
+        }
+
+        private void pass(MethodVisitor mv, boolean isStatic, Type[] takes) {
+            int local = 0;
+            if (!isStatic) mv.visitVarInsn(ALOAD, local++);
+            for (Type type : takes) {
+                mv.visitVarInsn(type.getOpcode(ILOAD), local);
+                local += type.getSize();
+            }
+        }
+
         /** Adds a private static method once per key and returns its name. */
         private String add(String key, String desc, java.util.function.Consumer<MethodVisitor> body) {
+            return add(key, desc, null, body);
+        }
+
+        /** @param risk what is being tried, when it may well fail and should then do nothing, or null */
+        private String add(String key, String desc, String risk, java.util.function.Consumer<MethodVisitor> body) {
             String known = added.get(key);
             if (known != null) return known;
-            String method = "ultimateloader$" + added.size();
+            String method = Unique.prefix(modId, name) + added.size();
             added.put(key, method);
             MethodVisitor mv = cv.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, method, desc, null, null);
+            Type result = Type.getReturnType(desc);
             mv.visitCode();
-            body.accept(mv);
-            mv.visitInsn(Type.getReturnType(desc).getOpcode(IRETURN));
+            if (risk == null) {
+                body.accept(mv);
+                mv.visitInsn(result.getOpcode(IRETURN));
+            } else {
+                safely(mv, node.version, null, arguments(desc), risk, () -> {
+                    body.accept(mv);
+                    mv.visitInsn(result.getOpcode(IRETURN));
+                }, () -> {
+                    Shapes.empty(mv, result);
+                    mv.visitInsn(result.getOpcode(IRETURN));
+                });
+            }
             mv.visitMaxs(0, 0);
             mv.visitEnd();
             return method;
@@ -468,7 +568,8 @@ public final class ClassRewriter extends Remapper {
             String self = special ? name : there;
             String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
             MemberInfo to = found;
-            String added = add(fitting + there + "." + found + " " + full, full, mv -> {
+            String risk = shapes.leavesHoles(arguments(newDesc), arguments(found.desc)) ? from.replace('/', '.') + "." + method : null;
+            String added = add(fitting + there + "." + found + " " + full, full, risk, mv -> {
                 if (!to.isStatic()) mv.visitVarInsn(ALOAD, 0);
                 shapes.push(mv, arguments(newDesc), isStatic ? 0 : 1, arguments(to.desc));
                 mv.visitMethodInsn(fitting, there, to.name, to.desc, nowInterface);
@@ -511,7 +612,8 @@ public final class ClassRewriter extends Remapper {
             open(found);
             if (found.desc.equals(newDesc)) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
             notes.add(Notes.Kind.FITTED, owner + ".<init>" + desc);
-            String added = add("new " + found + " " + made, made, mv -> {
+            String risk = shapes.leavesHoles(arguments(newDesc), arguments(found.desc)) ? "new " + owner.replace('/', '.') : null;
+            String added = add("new " + found + " " + made, made, risk, mv -> {
                 mv.visitTypeInsn(NEW, there);
                 mv.visitInsn(DUP);
                 shapes.push(mv, arguments(newDesc), 0, arguments(found.desc));
@@ -702,6 +804,9 @@ public final class ClassRewriter extends Remapper {
                 Type made = Type.getReturnType(desc);
                 if (bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory") && made.getSort() == Type.OBJECT) {
                     newName = lambda(method, made.getInternalName(), ((Type) arguments[0]).getDescriptor(), newDesc, fixed);
+                    Handle body = (Handle) fixed[1];
+                    boolean outside = !GameIndex.isJavas(made.getInternalName()) && !own.contains(made.getInternalName());
+                    if (outside && body.getOwner().equals(name)) entered.add(body.getName() + body.getDesc());
                 }
                 mv.visitInvokeDynamicInsn(newName, newDesc, (Handle) mapValue(bootstrap), fixed);
             }
@@ -795,6 +900,35 @@ public final class ClassRewriter extends Remapper {
                 super.visitLdcInsn(value);
             }
         }
+    }
+
+    /** Writes code so that a failure in it is noted and followed by something else. Both parts have to return. */
+    private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, Runnable attempt, Runnable otherwise) {
+        Label start = new Label();
+        Label end = new Label();
+        mv.visitTryCatchBlock(start, end, end, "java/lang/Throwable");
+        mv.visitLabel(start);
+        attempt.run();
+        mv.visitLabel(end);
+        if ((version & 0xFFFF) >= V1_6) {
+            List<Object> types = new ArrayList<>();
+            if (self != null) types.add(self);
+            for (Type type : locals) {
+                switch (type.getSort()) {
+                    case Type.LONG: types.add(LONG); break;
+                    case Type.DOUBLE: types.add(DOUBLE); break;
+                    case Type.FLOAT: types.add(FLOAT); break;
+                    case Type.ARRAY:
+                    case Type.OBJECT: types.add(type.getInternalName()); break;
+                    default: types.add(INTEGER);
+                }
+            }
+            mv.visitFrame(F_FULL, types.size(), types.toArray(), 1, new Object[] {"java/lang/Throwable"});
+        }
+        mv.visitLdcInsn(modId);
+        mv.visitLdcInsn(what);
+        mv.visitMethodInsn(INVOKESTATIC, helper, "failed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", false);
+        otherwise.run();
     }
 
     private static Type[] join(Type[] one, Type[] other) {

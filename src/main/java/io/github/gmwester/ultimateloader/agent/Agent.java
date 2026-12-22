@@ -7,8 +7,9 @@ public final class Agent {
     private Agent() {}
 
     public static void premain(String args, Instrumentation instrumentation) {
-        if (new Preparation(System.getProperties()).run(args)) {
-            instrumentation.addTransformer(new FolderRedirect());
-        }
+        Preparation preparation = new Preparation(System.getProperties());
+        if (!preparation.run(args)) return;
+        instrumentation.addTransformer(new FolderRedirect());
+        if (!preparation.open().isEmpty()) instrumentation.addTransformer(new AccessOpener(preparation.open()));
     }
 }

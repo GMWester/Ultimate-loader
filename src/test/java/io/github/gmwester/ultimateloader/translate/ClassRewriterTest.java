@@ -178,4 +178,22 @@ class ClassRewriterTest {
         assertThrows(Throwable.class, () -> play("package mod; public class Mod { public static Object run() { g.E e = new g.E(); return e.world + e.t(); } }"));
         assertEquals("[g/E.<init>()V, g/E.t()I, g/E.world]", new java.util.TreeSet<>(result.open).toString());
     }
+
+    @Test
+    void aFailureInsideTheModDoesNotReachTheGame() throws Exception {
+        oldGame = newGame = new String[] {"package g; public interface Tick { int tick(int n); }", "package g; public class Item { public int use(int n) { return n * 2; } }",
+                "package g; public class Game { public static String run(Tick t, Item i) { return t.tick(1) + \" \" + i.use(4); } }",
+                "package g; public class Stop extends RuntimeException { }"};
+        assertEquals("0 8", play("package mod; public class Mod extends g.Item { static String s; public int use(int n) { return s.length(); }"
+                + " public static Object run() { return g.Game.run(n -> s.length(), new Mod()); } }"));
+        // Exceptions the game defines itself are how some of it talks to its callers.
+        assertThrows(RuntimeException.class, () -> play("package mod; public class Mod { public static Object run() { return g.Game.run(n -> { throw new g.Stop(); }, new g.Item()); } }"));
+    }
+
+    @Test
+    void aCallThatFailsForLackOfAnArgumentDoesNothing() throws Exception {
+        oldGame = new String[] {"package g; public class Store { public String load(String name) { return name; } }"};
+        newGame = new String[] {"package g; public class Store { public static class Type { int id; } public String load(Type type, String name) { return name + type.id; } }"};
+        assertEquals("null after", play("package mod; public class Mod { public static Object run() { return new g.Store().load(\"x\") + \" after\"; } }"));
+    }
 }

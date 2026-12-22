@@ -44,7 +44,7 @@ public final class NameTable {
             return index(namespace.ordinal() + Namespace.values().length, fields, namespace, false).get(name);
         }
 
-        private Map<String, MemberNames> index(int slot, Map<String, MemberNames> members, Namespace namespace, boolean withDesc) {
+        private synchronized Map<String, MemberNames> index(int slot, Map<String, MemberNames> members, Namespace namespace, boolean withDesc) {
             Map<String, MemberNames> index = byName[slot];
             if (index == null) {
                 index = new HashMap<>();
@@ -105,7 +105,7 @@ public final class NameTable {
     // Looking things up.
 
     /** Returns null when this version has no such class. */
-    public ClassNames find(Namespace namespace, String name) {
+    public synchronized ClassNames find(Namespace namespace, String name) {
         Map<String, ClassNames> index = byName[namespace.ordinal()];
         if (index == null) {
             index = new HashMap<>();
@@ -166,7 +166,7 @@ public final class NameTable {
         return ids(namespace, false).get(id);
     }
 
-    private Map<String, MemberNames> ids(Namespace namespace, boolean methods) {
+    private synchronized Map<String, MemberNames> ids(Namespace namespace, boolean methods) {
         int slot = namespace.ordinal() + (methods ? 0 : Namespace.values().length);
         Map<String, MemberNames> index = byId[slot];
         if (index == null) {

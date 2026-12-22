@@ -173,12 +173,14 @@ class MixinRewriterTest {
     void aHandlerIsFittedWhenItsTargetTakesMoreArguments() {
         translate(null, IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"tick\", at = @At(value = \"INVOKE\", target = \"Lg/World;save()V\"))"
                 + " private void onTick(int n, CallbackInfo ci) { ci.cancel(); } }");
-        MethodNode handler = method(node("mod/mixin/A"), "onTick");
+        ClassNode a = node("mod/mixin/A");
+        MethodNode handler = method(a, "onTick");
         assertEquals("(Ljava/lang/Object;ILorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V", handler.desc);
         AnnotationNode inject = annotation(handler, "Inject");
         assertEquals("[tick(Ljava/lang/Object;I)V]", value(inject, "method").toString());
         assertEquals("Lg/level/World;save(Z)V", value((AnnotationNode) ((List<?>) value(inject, "at")).get(0), "target"));
-        assertEquals("mod/mixin/A.ultimateloader$onTick(ILorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V ", calls(handler));
+        String inner = a.methods.stream().filter(m -> m.name.matches("ultimateloader\\$\\w+\\$onTick")).findFirst().get().desc;
+        assertEquals("(ILorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V", inner);
     }
 
     @Test

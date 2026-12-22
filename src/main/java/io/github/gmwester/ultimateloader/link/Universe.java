@@ -9,11 +9,14 @@ import io.github.gmwester.ultimateloader.names.Namespace;
 import io.github.gmwester.ultimateloader.net.GameFiles;
 import io.github.gmwester.ultimateloader.net.MissingData;
 import io.github.gmwester.ultimateloader.version.McVersion;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Finds the way from the names in one version of the game to those in any other. Up to 1.21.11 the
@@ -28,6 +31,7 @@ public final class Universe {
     private final Map<McVersion, NameTable> tables = new HashMap<>();
     private final Map<McVersion, Map<Namespace, Boolean>> loaded = new HashMap<>();
     private final Map<String, GameIndex> games = new HashMap<>();
+    private final Map<NameTable, Set<String>> classIds = new HashMap<>();
 
     public Universe(GameFiles files) {
         this.files = files;
@@ -41,7 +45,8 @@ public final class Universe {
         return version.atLeast(firstOpen) ? Namespace.MOJANG : Namespace.SRG;
     }
 
-    static boolean isHidden(McVersion version) {
+    /** Whether the game file of a version has scrambled names in it. */
+    public static boolean isHidden(McVersion version) {
         return version.compareTo(FIRST_OPEN) < 0;
     }
 
@@ -65,6 +70,45 @@ public final class Universe {
             done.put(namespace, true);
         }
         return table;
+    }
+
+    /** Whether a version has a class, on the client or the server. */
+    public boolean has(McVersion version, Namespace names, String name) {
+        if (!isHidden(version)) return false;
+        try {
+            return table(version, names).find(names, name) != null;
+        } catch (MissingData e) {
+            return true; // unknown, and not worth a false alarm
+        }
+    }
+
+    /** How many of Fabric's ids a version does not have. */
+    public int absentIds(McVersion version, Set<String> ids) throws MissingData {
+        NameTable table = table(version, Namespace.INTERMEDIARY);
+        int absent = 0;
+        for (String id : ids) {
+            boolean there = id.startsWith("class_") ? knownClassIds(table).contains(id) : id.startsWith("field_")
+                    ? table.fieldWithId(Namespace.INTERMEDIARY, id) != null
+                    : table.methodWithId(Namespace.INTERMEDIARY, id) != null || table.fieldWithId(Namespace.INTERMEDIARY, id) != null;
+            if (!there) absent++;
+        }
+        return absent;
+    }
+
+    private synchronized Set<String> knownClassIds(NameTable table) {
+        return classIds.computeIfAbsent(table, t -> {
+            Set<String> ids = new HashSet<>();
+            for (NameTable.ClassNames c : t.classes()) {
+                String name = c.name(Namespace.INTERMEDIARY);
+                ids.add(name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('$')) + 1));
+            }
+            return ids;
+        });
+    }
+
+    /** The game file as Mojang offers it. */
+    public Path client(McVersion version) throws MissingData {
+        return files.client(version);
     }
 
     /** The game as it was released, seen under one set of names. */

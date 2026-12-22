@@ -62,6 +62,7 @@ final class MixinRewriter {
         final Map<String, String> renamed = new HashMap<>();
     }
 
+    private final String modId;
     private final String home;
     private final NameMap names;
     private final GameIndex source;
@@ -74,6 +75,7 @@ final class MixinRewriter {
     private Result result;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
+        this.modId = modId;
         this.home = "ultimateloader/duck/" + modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/";
         this.names = names;
         this.source = source;
@@ -521,7 +523,7 @@ final class MixinRewriter {
     }
 
     private MethodNode bridge(ClassNode node, String target, String name, String desc) {
-        MethodNode bridge = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, "ultimateloader$shadow$" + name.replaceAll("[<>]", "_"),
+        MethodNode bridge = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, Unique.prefix(modId, node.name) + "shadow$" + name.replaceAll("[<>]", "_"),
                 "(L" + node.name + ";" + desc.substring(1), null, null);
         bridge.visitCode();
         bridge.visitVarInsn(ALOAD, 0);
@@ -796,7 +798,7 @@ final class MixinRewriter {
         front.invisibleAnnotations = handler.invisibleAnnotations;
         handler.visibleAnnotations = null;
         handler.invisibleAnnotations = null;
-        handler.name = "ultimateloader$" + handler.name;
+        handler.name = Unique.prefix(modId, work.node.name) + handler.name;
         handler.access = handler.access & ~(ACC_PUBLIC | ACC_PROTECTED) | ACC_PRIVATE;
         front.visitCode();
         if (!isStatic) front.visitVarInsn(ALOAD, 0);
