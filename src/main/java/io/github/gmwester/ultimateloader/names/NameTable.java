@@ -173,10 +173,10 @@ public final class NameTable {
             index = new HashMap<>();
             for (ClassNames c : classes.values()) {
                 for (MemberNames m : (methods ? c.methods : c.fields).values()) {
-                    if (!m.has(namespace)) continue;
+                    if (!m.isNamed(namespace)) continue;
                     MemberNames known = index.get(m.name(namespace));
                     // Forge lists a method again in every class that overrides it. Prefer the entry others know too.
-                    if (known == null || !known.has(Namespace.INTERMEDIARY) && m.has(Namespace.INTERMEDIARY)) index.put(m.name(namespace), m);
+                    if (known == null || !known.isNamed(Namespace.INTERMEDIARY) && m.isNamed(Namespace.INTERMEDIARY)) index.put(m.name(namespace), m);
                 }
             }
             byId[slot] = index;

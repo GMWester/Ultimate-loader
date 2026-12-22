@@ -22,7 +22,8 @@ public final class MemberNames {
         return name != null ? name : names[Namespace.OFFICIAL.ordinal()];
     }
 
-    boolean has(Namespace namespace) {
+    /** Whether the table lists it under this set of names. */
+    public boolean isNamed(Namespace namespace) {
         return names[namespace.ordinal()] != null;
     }
 
