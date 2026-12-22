@@ -51,6 +51,7 @@ public final class ClassRewriter extends Remapper {
     private final StandIns standIns;
     private final Set<String> open = new TreeSet<>();
 
+    private Map<String, String> renamed = java.util.Collections.emptyMap();
     private Set<String> own = new HashSet<>();
     /** The mod and its old game, in the mod's own names. */
     private GameIndex before;
@@ -98,6 +99,12 @@ public final class ClassRewriter extends Remapper {
         public Set<String> names() {
             return own;
         }
+    }
+
+    /** Gives some of the mod's own members a set name: {@code owner.name + desc} for methods, {@code owner.name} for fields. */
+    ClassRewriter rename(Map<String, String> members) {
+        renamed = members;
+        return this;
     }
 
     public Rewritten rewrite(final Map<String, byte[]> classes) {
@@ -182,7 +189,14 @@ public final class ClassRewriter extends Remapper {
     }
 
     @Override
+    public String mapFieldName(String owner, String name, String desc) {
+        return renamed.getOrDefault(owner + "." + name, name);
+    }
+
+    @Override
     public String mapMethodName(String owner, String name, String desc) {
+        String set = renamed.get(owner + "." + name + desc);
+        if (set != null) return set;
         Target above = own.contains(owner) ? overrides(owner, name, desc) : null;
         return above == null || above == GONE ? name : above.name;
     }
@@ -331,6 +345,7 @@ public final class ClassRewriter extends Remapper {
             boolean canOverride = (access & (ACC_STATIC | ACC_PRIVATE)) == 0;
             Target above = canOverride ? overrides(name, method, desc) : null;
             String newName = above == null || above == GONE ? method : above.name;
+            newName = renamed.getOrDefault(name + "." + method + desc, newName);
             String newDesc = mapMethodDesc(desc);
             declared.add(newName + newDesc);
             if (above != null && above != GONE) {
@@ -635,8 +650,9 @@ public final class ClassRewriter extends Remapper {
                 boolean isStatic = opcode == GETSTATIC || opcode == PUTSTATIC;
                 boolean reads = opcode == GETSTATIC || opcode == GETFIELD;
                 String type = mapDesc(desc);
-                if (GameIndex.isJavas(owner) || inside(owner, field, false) != null) {
-                    mv.visitFieldInsn(opcode, owner, field, type);
+                String mine = GameIndex.isJavas(owner) ? owner : inside(owner, field, false);
+                if (mine != null) {
+                    mv.visitFieldInsn(opcode, owner, mapFieldName(mine, field, desc), type);
                     return;
                 }
                 String from = outside(owner, field, false);

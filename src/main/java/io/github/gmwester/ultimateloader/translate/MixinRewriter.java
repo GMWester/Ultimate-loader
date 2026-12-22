@@ -1,0 +1,821 @@
+package io.github.gmwester.ultimateloader.translate;
+
+import static org.objectweb.asm.Opcodes.*;
+
+import io.github.gmwester.ultimateloader.game.ClassInfo;
+import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.game.MemberInfo;
+import io.github.gmwester.ultimateloader.link.NameMap;
+import io.github.gmwester.ultimateloader.link.Target;
+import io.github.gmwester.ultimateloader.util.Json;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.SimpleRemapper;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
+
+/**
+ * Prepares mixins, the changes mods make to the game's own classes. Each change names its spot in
+ * writing. Those names are translated and looked up in the real game, and a change whose spot is
+ * gone is taken out, because Mixin itself would give up on the whole class or crash. Changes that
+ * only reach into a class are turned into ordinary code, which {@link ClassRewriter} can adapt.
+ *
+ * <p>Everything stays in the mod's old names here, except the written ones.
+ */
+final class MixinRewriter {
+    private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
+    private static final String SHADOW = "Lorg/spongepowered/asm/mixin/Shadow;";
+    private static final String OVERWRITE = "Lorg/spongepowered/asm/mixin/Overwrite;";
+    private static final String ACCESSOR = "Lorg/spongepowered/asm/mixin/gen/Accessor;";
+    private static final String INVOKER = "Lorg/spongepowered/asm/mixin/gen/Invoker;";
+    private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
+    private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
+    private static final String[] LISTS = {"mixins", "client", "server"};
+
+    static final class Result {
+        final Map<String, byte[]> classes = new LinkedHashMap<>();
+        final Map<String, byte[]> resources = new LinkedHashMap<>();
+        /** The mod's own members that have to follow the name of a game member: {@code owner.name + desc} to new name. */
+        final Map<String, String> renamed = new HashMap<>();
+    }
+
+    private final String home;
+    private final NameMap names;
+    private final GameIndex source;
+    private final GameIndex host;
+    private final Shapes shapes;
+    private final Notes notes;
+    private final Map<String, ClassNode> targets = new HashMap<>();
+    /** Accessor interfaces and the plain interfaces that replace them. */
+    private final Map<String, String> replaced = new HashMap<>();
+    private Result result;
+
+    MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
+        this.home = "ultimateloader/duck/" + modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/";
+        this.names = names;
+        this.source = source;
+        this.host = host;
+        this.shapes = new Shapes(host, "");
+        this.notes = notes;
+    }
+
+    Result rewrite(Collection<String> configs, Map<String, byte[]> classes, Map<String, byte[]> resources) {
+        result = new Result();
+        result.classes.putAll(classes);
+        result.resources.putAll(resources);
+        for (String file : configs) {
+            byte[] content = resources.get(file);
+            if (content == null) continue;
+            try {
+                Map<String, Object> config = Json.parseObject(new String(content, StandardCharsets.UTF_8));
+                config(config, resources);
+                result.resources.put(file, Json.write(config).getBytes(StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException | ClassCastException e) {
+                notes.remark("Its mixin file " + file + " is broken (" + e.getMessage() + ").");
+            }
+        }
+        if (!replaced.isEmpty()) followReplaced();
+        return result;
+    }
+
+    private void config(Map<String, Object> config, Map<String, byte[]> resources) {
+        String pack = config.get("package") == null ? "" : config.get("package").toString().replace('.', '/') + "/";
+        Map<?, ?> refmap = refmap(config.remove("refmap"), resources);
+        config.put("required", false);
+        config.remove("minVersion");
+        Map<String, Object> injectors = new LinkedHashMap<>();
+        if (config.get("injectors") instanceof Map) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) config.get("injectors")).entrySet()) injectors.put(entry.getKey().toString(), entry.getValue());
+        }
+        injectors.put("defaultRequire", 0);
+        config.put("injectors", injectors);
+        for (String list : LISTS) {
+            if (!(config.get(list) instanceof List)) continue;
+            List<Object> kept = new ArrayList<>();
+            for (Object name : (List<?>) config.get(list)) {
+                String internal = pack + name.toString().replace('.', '/');
+                byte[] content = result.classes.get(internal);
+                if (content == null) continue;
+                Object known = refmap.get(internal);
+                if (mixin(internal, content, known instanceof Map ? (Map<?, ?>) known : Collections.emptyMap())) kept.add(name);
+            }
+            config.put(list, kept);
+        }
+    }
+
+    private static Map<?, ?> refmap(Object file, Map<String, byte[]> resources) {
+        byte[] content = file == null ? null : resources.get(file.toString());
+        if (content == null) return Collections.emptyMap();
+        try {
+            Object mappings = Json.parseObject(new String(content, StandardCharsets.UTF_8)).get("mappings");
+            return mappings instanceof Map ? (Map<?, ?>) mappings : Collections.emptyMap();
+        } catch (IllegalArgumentException e) {
+            return Collections.emptyMap();
+        }
+    }
+
+    /** One mixin class at work. */
+    private final class Work {
+        final ClassNode node;
+        final Map<?, ?> refmap;
+        /** The classes it changes, in old and new names. */
+        final List<String> from = new ArrayList<>();
+        final List<String> to = new ArrayList<>();
+
+        Work(ClassNode node, Map<?, ?> refmap) {
+            this.node = node;
+            this.refmap = refmap;
+        }
+
+        String known(String text) {
+            Object mapped = refmap.get(text);
+            return mapped == null ? text : mapped.toString();
+        }
+
+        void drop(String what) {
+            notes.add(Notes.Kind.MIXIN, node.name + "." + what);
+        }
+    }
+
+    /** Returns whether the class stays a mixin. */
+    private boolean mixin(String name, byte[] content, Map<?, ?> refmap) {
+        ClassNode node = new ClassNode();
+        new ClassReader(content).accept(node, 0);
+        AnnotationNode mixin = find(node.invisibleAnnotations, node.visibleAnnotations, MIXIN);
+        if (mixin == null) return true;
+        Work work = new Work(node, refmap);
+        List<Object> types = new ArrayList<>();
+        for (Object type : list(value(mixin, "value"))) {
+            if (target(work, ((Type) type).getInternalName())) types.add(type);
+        }
+        List<Object> written = new ArrayList<>();
+        for (Object text : list(value(mixin, "targets"))) {
+            if (target(work, work.known(text.toString()).replaceAll("^L|;$", "").replace('.', '/'))) {
+                written.add(work.to.get(work.to.size() - 1).replace('/', '.'));
+            }
+        }
+        set(mixin, "value", types.isEmpty() ? null : types);
+        set(mixin, "targets", written.isEmpty() ? null : written);
+        boolean plainAccess = isAllAccessors(node);
+        if (work.from.isEmpty()) {
+            notes.add(Notes.Kind.MIXIN, name);
+            if (plainAccess) {
+                // Other code may still name the interface, so it lives on without a class that has it.
+                stripMixin(node);
+                for (MethodNode method : node.methods) body(work, method, null);
+                put(node);
+            } else {
+                result.classes.remove(name);
+            }
+            return false;
+        }
+        String only = work.from.size() == 1 && host.get(work.to.get(0)) != null ? work.from.get(0) : null;
+        if (plainAccess && only != null) {
+            duck(work, mixin, only);
+            return true;
+        }
+        if (only != null) shadows(work, only);
+        for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
+            MethodNode method = it.next();
+            if (only != null && isAccessor(method)) {
+                body(work, method, only);
+            } else if (isAccessor(method)) {
+                nameAccessor(work, method);
+            } else if (has(method, OVERWRITE)) {
+                if (!overwrite(work, method)) it.remove();
+            }
+        }
+        List<MethodNode> added = new ArrayList<>();
+        for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
+            MethodNode method = it.next();
+            AnnotationNode injector = injector(method);
+            if (injector != null && !inject(work, method, injector, added)) {
+                work.drop(method.name + method.desc);
+                it.remove();
+            }
+        }
+        node.methods.addAll(added);
+        if (only == null) nameShadows(work);
+        put(node);
+        return true;
+    }
+
+    private boolean target(Work work, String name) {
+        String there = names.cls(name);
+        if (there == null) return false;
+        work.from.add(name);
+        work.to.add(there);
+        return true;
+    }
+
+    private void put(ClassNode node) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        node.accept(writer);
+        result.classes.put(node.name, writer.toByteArray());
+    }
+
+    // Annotations.
+
+    private static AnnotationNode find(List<AnnotationNode> one, List<AnnotationNode> other, String desc) {
+        for (List<AnnotationNode> annotations : Arrays.asList(one, other)) {
+            if (annotations == null) continue;
+            for (AnnotationNode annotation : annotations) {
+                if (annotation.desc.equals(desc)) return annotation;
+            }
+        }
+        return null;
+    }
+
+    private static boolean has(MethodNode method, String desc) {
+        return find(method.visibleAnnotations, method.invisibleAnnotations, desc) != null;
+    }
+
+    private static void remove(MethodNode method, String desc) {
+        if (method.visibleAnnotations != null) method.visibleAnnotations.removeIf(a -> a.desc.equals(desc));
+        if (method.invisibleAnnotations != null) method.invisibleAnnotations.removeIf(a -> a.desc.equals(desc));
+    }
+
+    private static Object value(AnnotationNode annotation, String key) {
+        if (annotation.values == null) return null;
+        for (int i = 0; i < annotation.values.size(); i += 2) {
+            if (annotation.values.get(i).equals(key)) return annotation.values.get(i + 1);
+        }
+        return null;
+    }
+
+    /** A null value takes the key out. */
+    private static void set(AnnotationNode annotation, String key, Object value) {
+        if (annotation.values == null) annotation.values = new ArrayList<>();
+        for (int i = 0; i < annotation.values.size(); i += 2) {
+            if (!annotation.values.get(i).equals(key)) continue;
+            if (value == null) {
+                annotation.values.remove(i + 1);
+                annotation.values.remove(i);
+            } else {
+                annotation.values.set(i + 1, value);
+            }
+            return;
+        }
+        if (value != null) {
+            annotation.values.add(key);
+            annotation.values.add(value);
+        }
+    }
+
+    private static List<?> list(Object value) {
+        return value instanceof List ? (List<?>) value : value == null ? Collections.emptyList() : Collections.singletonList(value);
+    }
+
+    /** The annotation that says where a method goes into the game. All of them have a list of methods. */
+    private static AnnotationNode injector(MethodNode method) {
+        for (List<AnnotationNode> annotations : Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
+            if (annotations == null) continue;
+            for (AnnotationNode annotation : annotations) {
+                if (value(annotation, "method") != null && !annotation.desc.endsWith("/Definition;")) return annotation;
+            }
+        }
+        return null;
+    }
+
+    // Reaching into a class: accessors and shadows.
+
+    private static boolean isAccessor(MethodNode method) {
+        return has(method, ACCESSOR) || has(method, INVOKER);
+    }
+
+    private static boolean isAllAccessors(ClassNode node) {
+        if ((node.access & ACC_INTERFACE) == 0 || node.methods.isEmpty()) return false;
+        for (MethodNode method : node.methods) {
+            if (!isAccessor(method)) return false;
+        }
+        return true;
+    }
+
+    private static void stripMixin(ClassNode node) {
+        if (node.visibleAnnotations != null) node.visibleAnnotations.removeIf(a -> a.desc.equals(MIXIN));
+        if (node.invisibleAnnotations != null) node.invisibleAnnotations.removeIf(a -> a.desc.equals(MIXIN));
+    }
+
+    /** An interface of accessors becomes a plain one that does the work itself, and a mixin that gives it to the class. */
+    private void duck(Work work, AnnotationNode mixin, String target) {
+        ClassNode plain = work.node;
+        String name = plain.name;
+        stripMixin(plain);
+        for (MethodNode method : plain.methods) body(work, method, target);
+        plain.name = home + name;
+        plain.access |= ACC_PUBLIC;
+        plain.innerClasses.clear();
+        plain.outerClass = null;
+        plain.nestHostClass = null;
+        plain.nestMembers = null;
+        replaced.put(name, plain.name);
+        put(plain);
+        ClassNode giver = new ClassNode();
+        boolean itf = host.get(work.to.get(0)).isInterface();
+        giver.visit(plain.version, itf ? ACC_PUBLIC | ACC_INTERFACE | ACC_ABSTRACT : ACC_PUBLIC | ACC_ABSTRACT | ACC_SUPER, name, null,
+                "java/lang/Object", new String[] {plain.name});
+        giver.invisibleAnnotations = new ArrayList<>(Collections.singletonList(mixin));
+        put(giver);
+    }
+
+    private void followReplaced() {
+        SimpleRemapper remapper = new SimpleRemapper(ASM9, replaced);
+        for (Map.Entry<String, byte[]> entry : result.classes.entrySet()) {
+            if (replaced.containsKey(entry.getKey())) continue;
+            ClassWriter writer = new ClassWriter(0);
+            new ClassReader(entry.getValue()).accept(new ClassRemapper(writer, remapper), 0);
+            entry.setValue(writer.toByteArray());
+        }
+    }
+
+    /** What an accessor is for, from its annotation or else from its own name. */
+    private static String accessed(Work work, MethodNode method, AnnotationNode annotation) {
+        Object said = value(annotation, "value");
+        String text = said == null ? "" : said.toString();
+        if (text.isEmpty()) {
+            text = method.name.replaceFirst("^(?:get|set|is|call|invoke|new|create)(?=[A-Z_$])", "");
+            boolean constant = text.equals(text.toUpperCase(java.util.Locale.ROOT)) && text.length() > 1;
+            if (!constant && !text.isEmpty()) text = Character.toLowerCase(text.charAt(0)) + text.substring(1);
+        }
+        Selector selector = Selector.parse(work.known(text));
+        return selector == null ? text : selector.name;
+    }
+
+    /** Gives an accessor a body of its own. Without a target it does nothing. */
+    private void body(Work work, MethodNode method, String target) {
+        AnnotationNode invoker = find(method.visibleAnnotations, method.invisibleAnnotations, INVOKER);
+        AnnotationNode accessor = find(method.visibleAnnotations, method.invisibleAnnotations, ACCESSOR);
+        String wanted = accessed(work, method, invoker != null ? invoker : accessor);
+        remove(method, INVOKER);
+        remove(method, ACCESSOR);
+        remove(method, "Lorg/spongepowered/asm/mixin/Mutable;");
+        remove(method, "Lorg/spongepowered/asm/mixin/Final;");
+        boolean isStatic = (method.access & ACC_STATIC) != 0;
+        method.access &= ~ACC_ABSTRACT;
+        method.instructions.clear();
+        method.tryCatchBlocks.clear();
+        method.localVariables = null;
+        Type result = Type.getReturnType(method.desc);
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        method.visitCode();
+        if (target == null) {
+            Shapes.empty(method, result);
+        } else if (invoker != null && (wanted.equals("<init>") || isStatic && !method.desc.endsWith("V") && result.getSort() == Type.OBJECT
+                && result.getInternalName().equals(target) && wanted.equals(lowerFirst(shortName(target))))) {
+            method.visitTypeInsn(NEW, target);
+            method.visitInsn(DUP);
+            load(method, arguments, 0);
+            method.visitMethodInsn(INVOKESPECIAL, target, "<init>", Type.getMethodDescriptor(Type.VOID_TYPE, arguments), false);
+        } else {
+            if (!isStatic) {
+                method.visitVarInsn(ALOAD, 0);
+                method.visitTypeInsn(CHECKCAST, target);
+            }
+            if (invoker != null) {
+                load(method, arguments, isStatic ? 0 : 1);
+                boolean itf = isInterface(target);
+                method.visitMethodInsn(isStatic ? INVOKESTATIC : itf ? INVOKEINTERFACE : INVOKEVIRTUAL, target, wanted, method.desc, itf);
+            } else if (arguments.length == 0) {
+                method.visitFieldInsn(isStatic ? GETSTATIC : GETFIELD, target, wanted, result.getDescriptor());
+            } else {
+                load(method, arguments, isStatic ? 0 : 1);
+                method.visitFieldInsn(isStatic ? PUTSTATIC : PUTFIELD, target, wanted, arguments[0].getDescriptor());
+            }
+        }
+        method.visitInsn(result.getOpcode(IRETURN));
+        method.visitMaxs(0, 0);
+    }
+
+    private static String shortName(String name) {
+        return name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('$')) + 1);
+    }
+
+    private static String lowerFirst(String text) {
+        return text.isEmpty() ? text : Character.toLowerCase(text.charAt(0)) + text.substring(1);
+    }
+
+    private static void load(MethodNode method, Type[] arguments, int local) {
+        for (Type argument : arguments) {
+            method.visitVarInsn(argument.getOpcode(ILOAD), local);
+            local += argument.getSize();
+        }
+    }
+
+    private boolean isInterface(String target) {
+        ClassInfo info = source == null ? null : source.get(target);
+        if (info == null) info = host.get(names.cls(target));
+        return info != null && info.isInterface();
+    }
+
+    /** With several targets an accessor has to stay one, under the new name of what it reaches for. */
+    private void nameAccessor(Work work, MethodNode method) {
+        AnnotationNode annotation = find(method.visibleAnnotations, method.invisibleAnnotations, INVOKER);
+        boolean field = annotation == null;
+        if (field) annotation = find(method.visibleAnnotations, method.invisibleAnnotations, ACCESSOR);
+        String wanted = accessed(work, method, annotation);
+        Type[] arguments = Type.getArgumentTypes(method.desc);
+        Target there = field ? names.field(work.from.get(0), wanted, (arguments.length == 0 ? Type.getReturnType(method.desc) : arguments[0]).getDescriptor())
+                : names.method(work.from.get(0), wanted, method.desc);
+        set(annotation, "value", there == null ? wanted : there.name);
+    }
+
+    /** Shadows stand for members of the class being changed. Code that uses them goes to the member itself from now on. */
+    private void shadows(Work work, String target) {
+        ClassNode node = work.node;
+        Set<String> fields = new HashSet<>();
+        Map<String, String> methods = new HashMap<>();
+        Map<String, Boolean> statics = new HashMap<>();
+        for (Iterator<FieldNode> it = node.fields.iterator(); it.hasNext(); ) {
+            FieldNode field = it.next();
+            if (find(field.visibleAnnotations, field.invisibleAnnotations, SHADOW) == null) continue;
+            fields.add(field.name);
+            it.remove();
+        }
+        for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
+            MethodNode method = it.next();
+            AnnotationNode shadow = find(method.visibleAnnotations, method.invisibleAnnotations, SHADOW);
+            if (shadow == null) continue;
+            Object prefix = value(shadow, "prefix");
+            methods.put(method.name + method.desc, withoutPrefix(method.name, prefix));
+            statics.put(method.name + method.desc, (method.access & ACC_STATIC) != 0);
+            it.remove();
+        }
+        if (fields.isEmpty() && methods.isEmpty()) return;
+        Map<String, MethodNode> bridges = new LinkedHashMap<>();
+        for (MethodNode method : node.methods) {
+            for (AbstractInsnNode insn : method.instructions.toArray()) {
+                if (insn instanceof FieldInsnNode) {
+                    FieldInsnNode access = (FieldInsnNode) insn;
+                    if (!access.owner.equals(node.name) || !fields.contains(access.name)) continue;
+                    access.owner = target;
+                    access.name = withoutPrefix(access.name, null);
+                    if (access.getOpcode() == GETFIELD) {
+                        method.instructions.insertBefore(insn, new TypeInsnNode(CHECKCAST, target));
+                    } else if (access.getOpcode() == PUTFIELD) {
+                        boolean wide = Type.getType(access.desc).getSize() == 2;
+                        for (int opcode : wide ? new int[] {DUP2_X1, POP2, CHECKCAST, DUP_X2, POP} : new int[] {SWAP, CHECKCAST, SWAP}) {
+                            method.instructions.insertBefore(insn, opcode == CHECKCAST ? new TypeInsnNode(CHECKCAST, target) : new InsnNode(opcode));
+                        }
+                    }
+                } else if (insn instanceof MethodInsnNode) {
+                    MethodInsnNode call = (MethodInsnNode) insn;
+                    String key = call.name + call.desc;
+                    if (!call.owner.equals(node.name) || !methods.containsKey(key)) continue;
+                    if (statics.get(key)) {
+                        call.owner = target;
+                        call.name = methods.get(key);
+                        call.itf = isInterface(target);
+                    } else {
+                        MethodNode bridge = bridges.computeIfAbsent(key, k -> bridge(node, target, methods.get(k), k.substring(k.indexOf('('))));
+                        call.setOpcode(INVOKESTATIC);
+                        call.name = bridge.name;
+                        call.desc = bridge.desc;
+                        call.itf = (node.access & ACC_INTERFACE) != 0;
+                    }
+                } else if (insn instanceof InvokeDynamicInsnNode) {
+                    Object[] arguments = ((InvokeDynamicInsnNode) insn).bsmArgs;
+                    for (int i = 0; i < arguments.length; i++) {
+                        if (!(arguments[i] instanceof Handle)) continue;
+                        Handle handle = (Handle) arguments[i];
+                        String key = handle.getName() + handle.getDesc();
+                        if (!handle.getOwner().equals(node.name) || !methods.containsKey(key)) continue;
+                        if (statics.get(key)) {
+                            arguments[i] = new Handle(H_INVOKESTATIC, target, methods.get(key), handle.getDesc(), isInterface(target));
+                        } else {
+                            MethodNode bridge = bridges.computeIfAbsent(key, k -> bridge(node, target, methods.get(k), k.substring(k.indexOf('('))));
+                            arguments[i] = new Handle(H_INVOKESTATIC, node.name, bridge.name, bridge.desc, (node.access & ACC_INTERFACE) != 0);
+                        }
+                    }
+                }
+            }
+        }
+        node.methods.addAll(bridges.values());
+    }
+
+    private static String withoutPrefix(String name, Object prefix) {
+        String p = prefix == null ? "shadow$" : prefix.toString();
+        return !p.isEmpty() && name.startsWith(p) ? name.substring(p.length()) : name;
+    }
+
+    private MethodNode bridge(ClassNode node, String target, String name, String desc) {
+        MethodNode bridge = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, "ultimateloader$shadow$" + name.replaceAll("[<>]", "_"),
+                "(L" + node.name + ";" + desc.substring(1), null, null);
+        bridge.visitCode();
+        bridge.visitVarInsn(ALOAD, 0);
+        bridge.visitTypeInsn(CHECKCAST, target);
+        load(bridge, Type.getArgumentTypes(desc), 1);
+        boolean itf = isInterface(target);
+        bridge.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, target, name, desc, itf);
+        bridge.visitInsn(Type.getReturnType(desc).getOpcode(IRETURN));
+        bridge.visitMaxs(0, 0);
+        return bridge;
+    }
+
+    /** With several targets shadows have to stay, and take the new name of what they stand for. */
+    private void nameShadows(Work work) {
+        for (MethodNode method : work.node.methods) {
+            if (!has(method, SHADOW)) continue;
+            Target there = names.method(work.from.get(0), withoutPrefix(method.name, null), method.desc);
+            if (there != null) result.renamed.put(work.node.name + "." + method.name + method.desc, there.name);
+        }
+        for (FieldNode field : work.node.fields) {
+            if (find(field.visibleAnnotations, field.invisibleAnnotations, SHADOW) == null) continue;
+            Target there = names.field(work.from.get(0), field.name, field.desc);
+            if (there != null) result.renamed.put(work.node.name + "." + field.name, there.name);
+        }
+    }
+
+    private boolean overwrite(Work work, MethodNode method) {
+        for (int i = 0; i < work.from.size(); i++) {
+            Target there = names.method(work.from.get(i), method.name, method.desc);
+            ClassInfo target = host.get(work.to.get(i));
+            if (there == null || target != null && !target.methods.containsKey(there.name + names.desc(method.desc))) continue;
+            result.renamed.put(work.node.name + "." + method.name + method.desc, there.name);
+            return true;
+        }
+        work.drop(method.name + method.desc);
+        return false;
+    }
+
+    // Injections.
+
+    /** A method of the game that a handler goes into, after translation. */
+    private static final class Spot {
+        final String text;
+        /** The method itself, or null when it could not be looked at. */
+        final MemberInfo method;
+        /** What the mod thinks the method takes, in new names. Null when it did not say and could not be found. */
+        final String expected;
+
+        Spot(String text, MemberInfo method, String expected) {
+            this.text = text;
+            this.method = method;
+            this.expected = expected;
+        }
+
+        boolean changed() {
+            return method != null && expected != null && !method.desc.equals(expected);
+        }
+    }
+
+    private boolean inject(Work work, MethodNode handler, AnnotationNode injector, List<MethodNode> added) {
+        List<Spot> spots = new ArrayList<>();
+        for (Object text : list(value(injector, "method"))) spots(work, work.known(text.toString()), spots);
+        for (Iterator<Spot> it = spots.iterator(); it.hasNext(); ) {
+            Spot spot = it.next();
+            if (!points(work, injector, spot)) it.remove();
+        }
+        if (spots.isEmpty()) return false;
+        List<String> texts = new ArrayList<>();
+        Spot changed = null;
+        for (Spot spot : spots) {
+            if (!texts.contains(spot.text)) texts.add(spot.text);
+            if (spot.changed()) changed = spot;
+        }
+        set(injector, "method", texts);
+        if (value(injector, "require") != null) set(injector, "require", 0);
+        set(injector, "expect", null);
+        set(injector, "allow", null);
+        Object locals = value(injector, "locals");
+        if (locals instanceof String[] && ((String[]) locals)[1].startsWith("CAPTURE_FAIL")) {
+            set(injector, "locals", new String[] {((String[]) locals)[0], "CAPTURE_FAILSOFT"});
+        }
+        return changed == null || fit(work, handler, injector, spots.size() == 1 ? changed : null, added);
+    }
+
+    private void spots(Work work, String text, List<Spot> spots) {
+        Selector selector = Selector.parse(text);
+        if (selector == null) {
+            spots.add(new Spot(text, null, null));
+            return;
+        }
+        for (int i = 0; i < work.from.size(); i++) {
+            String from = work.from.get(i);
+            ClassInfo target = host.get(work.to.get(i));
+            List<String> descs = new ArrayList<>();
+            if (selector.desc != null) {
+                descs.add(selector.desc);
+            } else {
+                ClassInfo old = source == null ? null : source.get(from);
+                if (old != null) {
+                    for (MemberInfo method : old.methodsNamed(selector.name)) descs.add(method.desc);
+                }
+                if (descs.isEmpty()) descs.add(null);
+            }
+            for (String desc : descs) {
+                Spot spot = spot(from, target, selector, desc);
+                if (spot != null) spots.add(spot);
+            }
+        }
+    }
+
+    private Spot spot(String from, ClassInfo target, Selector selector, String desc) {
+        if (selector.name.startsWith("<")) {
+            if (target == null || desc == null) return new Spot(Selector.write(null, selector.name, selector.amount, null, false), null, null);
+            MemberInfo same = target.methods.get(selector.name + names.desc(desc));
+            if (same == null) {
+                List<MemberInfo> all = target.methodsNamed(selector.name);
+                if (all.size() != 1) return null;
+                same = all.get(0);
+            }
+            return new Spot(Selector.write(null, selector.name, selector.amount, same.desc, false), same, names.desc(desc));
+        }
+        Target there = names.method(from, selector.name, desc == null ? "()V" : desc);
+        if (there == null) return null;
+        String expected = desc == null ? null : names.desc(desc);
+        if (target == null) return new Spot(Selector.write(null, there.name, selector.amount, selector.desc == null ? null : expected, false), null, expected);
+        MemberInfo found = expected == null ? null : target.methods.get(there.name + expected);
+        if (found == null) found = target.methods.get(there.name + there.desc);
+        if (found == null) {
+            List<MemberInfo> all = target.methodsNamed(there.name);
+            if (all.size() != 1) return null;
+            found = all.get(0);
+        }
+        boolean brief = selector.desc == null && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
+        return new Spot(Selector.write(null, there.name, selector.amount, brief ? null : found.desc, false), found, expected);
+    }
+
+    /** Translates where inside the method a handler goes, and says whether that place is still there. */
+    private boolean points(Work work, AnnotationNode injector, Spot spot) {
+        boolean exact = !injector.desc.equals(INJECT);
+        for (int i = 0; injector.values != null && i < injector.values.size(); i += 2) {
+            for (Object item : list(injector.values.get(i + 1))) {
+                if (item instanceof AnnotationNode && !point(work, (AnnotationNode) item, spot, exact)) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean point(Work work, AnnotationNode node, Spot spot, boolean exact) {
+        if (!node.desc.equals(AT)) {
+            // A slice holds two more places. Losing one of those only widens the search.
+            for (int i = 0; node.values != null && i < node.values.size(); i += 2) {
+                for (Object item : list(node.values.get(i + 1))) {
+                    if (item instanceof AnnotationNode && !point(work, (AnnotationNode) item, spot, false)) return false;
+                }
+            }
+            return true;
+        }
+        Object written = value(node, "target");
+        if (written == null || written.toString().isEmpty()) return true;
+        String text = work.known(written.toString());
+        if (String.valueOf(value(node, "value")).equals("NEW") || text.matches("L?[\\w/$]+;?") && text.contains("/")) {
+            String type = text.replaceAll("^\\(.*\\)", "").replaceAll("^L|;$", "").replace('.', '/');
+            String there = names.cls(type);
+            if (there == null) return false;
+            set(node, "target", text.startsWith("(") ? names.desc(text) : there);
+            return true;
+        }
+        Selector selector = Selector.parse(text);
+        if (selector == null) return true;
+        boolean field = selector.field || String.valueOf(value(node, "value")).equals("FIELD");
+        String owner = selector.owner == null ? work.from.get(0) : selector.owner;
+        String newOwner = names.cls(owner);
+        String type = selector.desc == null ? field ? "I" : "()V" : selector.desc;
+        Target there = newOwner == null ? null : field ? names.field(owner, selector.name, type) : names.method(owner, selector.name, type);
+        if (there == null) return false;
+        String expected = selector.desc == null ? null : names.desc(selector.desc);
+        MethodNode code = spot.method == null ? null : code(spot.method);
+        if (code == null) {
+            set(node, "target", Selector.write(selector.owner == null ? null : newOwner, there.name, selector.amount, expected, field));
+            return true;
+        }
+        Object ordinal = value(node, "ordinal");
+        int wanted = ordinal instanceof Integer && (Integer) ordinal >= 0 ? (Integer) ordinal + 1 : 1;
+        int same = 0;
+        int other = 0;
+        String otherOwner = null;
+        String otherDesc = null;
+        String sameOwner = null;
+        for (AbstractInsnNode insn : code.instructions) {
+            String o;
+            String n;
+            String d;
+            if (field && insn instanceof FieldInsnNode) {
+                o = ((FieldInsnNode) insn).owner;
+                n = ((FieldInsnNode) insn).name;
+                d = ((FieldInsnNode) insn).desc;
+            } else if (!field && insn instanceof MethodInsnNode) {
+                o = ((MethodInsnNode) insn).owner;
+                n = ((MethodInsnNode) insn).name;
+                d = ((MethodInsnNode) insn).desc;
+            } else {
+                continue;
+            }
+            if (!n.equals(there.name) || !related(o, newOwner)) continue;
+            if (expected == null || d.equals(expected)) {
+                same++;
+                if (sameOwner == null || o.equals(newOwner)) sameOwner = o;
+            } else {
+                other++;
+                otherOwner = o;
+                otherDesc = d;
+            }
+        }
+        if (same >= wanted) {
+            set(node, "target", Selector.write(selector.owner == null ? null : sameOwner, there.name, selector.amount, expected, field));
+            return true;
+        }
+        if (!exact && other >= wanted) {
+            set(node, "target", Selector.write(selector.owner == null ? null : otherOwner, there.name, selector.amount, otherDesc, field));
+            return true;
+        }
+        return false;
+    }
+
+    /** Calls name the class they go through, which may be above or below the one the mod names. */
+    private boolean related(String one, String other) {
+        return one.equals(other) || host.isKind(one, other) || host.isKind(other, one);
+    }
+
+    private MethodNode code(MemberInfo method) {
+        ClassNode node = targets.get(method.owner.name);
+        if (node == null) {
+            byte[] content = host.asSource().find(method.owner.name);
+            if (content == null) return null;
+            node = new ClassNode();
+            new ClassReader(content).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            targets.put(method.owner.name, node);
+        }
+        for (MethodNode candidate : node.methods) {
+            if (candidate.name.equals(method.name) && candidate.desc.equals(method.desc)) return candidate;
+        }
+        return null;
+    }
+
+    /** Makes a handler take what its method takes now. Returns false when that cannot be done safely. */
+    private boolean fit(Work work, MethodNode handler, AnnotationNode injector, Spot spot, List<MethodNode> added) {
+        Type[] takes = Type.getArgumentTypes(handler.desc);
+        if (!injector.desc.equals(INJECT)) {
+            // These get the arguments of the place they go into. Only when they also ask for the method's own is there a problem.
+            boolean wantsMore = injector.desc.endsWith("/ModifyVariable;") || injector.desc.endsWith("/WrapMethod;")
+                    || injector.desc.endsWith("/ModifyReturnValue;") && takes.length > 1;
+            return !wantsMore;
+        }
+        int callback = 0;
+        while (callback < takes.length && !takes[callback].getClassName().contains("CallbackInfo")) callback++;
+        if (callback == 0) return true;
+        if (spot == null || callback != takes.length - 1) return false;
+        boolean returns = takes[callback].getClassName().endsWith("Returnable");
+        if (returns == spot.method.desc.endsWith("V")) return false;
+        Type[] have = Type.getArgumentTypes(spot.method.desc);
+        Type[] need = new Type[callback];
+        for (int i = 0; i < callback; i++) need[i] = Type.getType(names.desc(takes[i].getDescriptor()));
+        int[] from = shapes.match(have, need);
+        for (int i = 0; i < callback; i++) {
+            if (from[i] < 0 && !Shapes.isPrimitive(need[i])) return false; // nothing would be there, and the handler does not expect that
+        }
+        Type[] all = Arrays.copyOf(have, have.length + 1);
+        all[have.length] = takes[callback];
+        boolean isStatic = (handler.access & ACC_STATIC) != 0;
+        MethodNode front = new MethodNode(handler.access, handler.name, Type.getMethodDescriptor(Type.VOID_TYPE, all), null, null);
+        front.visibleAnnotations = handler.visibleAnnotations;
+        front.invisibleAnnotations = handler.invisibleAnnotations;
+        handler.visibleAnnotations = null;
+        handler.invisibleAnnotations = null;
+        handler.name = "ultimateloader$" + handler.name;
+        handler.access = handler.access & ~(ACC_PUBLIC | ACC_PROTECTED) | ACC_PRIVATE;
+        front.visitCode();
+        if (!isStatic) front.visitVarInsn(ALOAD, 0);
+        int first = isStatic ? 0 : 1;
+        int[] local = new int[all.length];
+        for (int i = 0, at = first; i < all.length; at += all[i++].getSize()) local[i] = at;
+        for (int i = 0; i < callback; i++) {
+            if (from[i] < 0) {
+                Shapes.empty(front, need[i]);
+            } else {
+                front.visitVarInsn(all[from[i]].getOpcode(ILOAD), local[from[i]]);
+                shapes.convert(front, all[from[i]], need[i]);
+            }
+        }
+        front.visitVarInsn(ALOAD, local[have.length]);
+        front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, work.node.name, handler.name, handler.desc, (work.node.access & ACC_INTERFACE) != 0);
+        front.visitInsn(RETURN);
+        front.visitMaxs(0, 0);
+        added.add(front);
+        return true;
+    }
+}

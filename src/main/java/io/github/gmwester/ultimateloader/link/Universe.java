@@ -1,0 +1,116 @@
+package io.github.gmwester.ultimateloader.link;
+
+import io.github.gmwester.ultimateloader.game.GameIndex;
+import io.github.gmwester.ultimateloader.game.JarSet;
+import io.github.gmwester.ultimateloader.game.Renamed;
+import io.github.gmwester.ultimateloader.mod.Loader;
+import io.github.gmwester.ultimateloader.names.NameTable;
+import io.github.gmwester.ultimateloader.names.Namespace;
+import io.github.gmwester.ultimateloader.net.GameFiles;
+import io.github.gmwester.ultimateloader.net.MissingData;
+import io.github.gmwester.ultimateloader.version.McVersion;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Finds the way from the names in one version of the game to those in any other. Up to 1.21.11 the
+ * way leads over ids that stay the same. From 26.1 on nothing is hidden and names are compared, and
+ * 1.21.11, which has both, is where the two meet.
+ */
+public final class Universe {
+    private static final McVersion FIRST_OPEN = McVersion.parse("26.1-");
+    private static final McVersion LAST_HIDDEN = McVersion.parse("1.21.11");
+
+    private final GameFiles files;
+    private final Map<McVersion, NameTable> tables = new HashMap<>();
+    private final Map<McVersion, Map<Namespace, Boolean>> loaded = new HashMap<>();
+    private final Map<String, GameIndex> games = new HashMap<>();
+
+    public Universe(GameFiles files) {
+        this.files = files;
+    }
+
+    /** What a mod for this loader calls things once the game runs. */
+    public static Namespace namesAtRuntime(Loader loader, McVersion version) {
+        if (!isHidden(version)) return Namespace.MOJANG;
+        if (loader.isFabricLike()) return Namespace.INTERMEDIARY;
+        String firstOpen = loader == Loader.NEOFORGE ? "1.20.2" : "1.20.6";
+        return version.atLeast(firstOpen) ? Namespace.MOJANG : Namespace.SRG;
+    }
+
+    static boolean isHidden(McVersion version) {
+        return version.compareTo(FIRST_OPEN) < 0;
+    }
+
+    /** The table for a version with at least the given sets of names in it. */
+    public synchronized NameTable table(McVersion version, Namespace... wanted) throws MissingData {
+        NameTable table = tables.get(version);
+        if (table == null) tables.put(version, table = new NameTable(version));
+        Map<Namespace, Boolean> done = loaded.computeIfAbsent(version, v -> new EnumMap<>(Namespace.class));
+        List<Namespace> needed = new ArrayList<>(java.util.Arrays.asList(wanted));
+        // Since 1.17 Forge's table has no class names of its own and relies on Mojang's.
+        if (needed.contains(Namespace.SRG) && version.atLeast("1.16.5") && !needed.contains(Namespace.MOJANG)) needed.add(Namespace.MOJANG);
+        for (Namespace namespace : needed) {
+            if (namespace == Namespace.OFFICIAL || done.containsKey(namespace)) continue;
+            if (!done.isEmpty()) {
+                // Lookups cache what they have seen, so a table is never added to once it is in use.
+                NameTable fresh = new NameTable(version);
+                for (Namespace before : done.keySet()) files.read(version, before, fresh);
+                tables.put(version, table = fresh);
+            }
+            files.read(version, namespace, table);
+            done.put(namespace, true);
+        }
+        return table;
+    }
+
+    /** The game as it was released, seen under one set of names. */
+    public synchronized GameIndex game(McVersion version, Namespace names) throws MissingData {
+        String key = version + " " + names;
+        GameIndex index = games.get(key);
+        if (index == null) {
+            JarSet jar = new JarSet(files.client(version));
+            index = isHidden(version) ? new GameIndex(new Renamed(jar, table(version, names), names)) : new GameIndex(jar);
+            games.put(key, index);
+        }
+        return index;
+    }
+
+    public NameMap between(Namespace from, McVersion x, Namespace to, McVersion y) throws MissingData {
+        List<NameMap> steps = new ArrayList<>();
+        if (isHidden(x) && isHidden(y)) {
+            hidden(steps, from, x, to, y);
+        } else if (isHidden(x)) {
+            hidden(steps, from, x, Namespace.MOJANG, LAST_HIDDEN);
+            open(steps, LAST_HIDDEN, y);
+        } else if (isHidden(y)) {
+            open(steps, x, LAST_HIDDEN);
+            hidden(steps, Namespace.MOJANG, LAST_HIDDEN, to, y);
+        } else {
+            open(steps, x, y);
+        }
+        return new Chain(steps.toArray(new NameMap[0]));
+    }
+
+    private void hidden(List<NameMap> steps, Namespace from, McVersion x, Namespace to, McVersion y) throws MissingData {
+        if (x.equals(y) && from == to) return;
+        Namespace ids = Namespace.INTERMEDIARY;
+        // Both tables first: adding a set of names later would replace them.
+        NameTable a = table(x, from, ids);
+        NameTable b = table(y, to, ids);
+        if (x.equals(y)) a = b = table(x, from, to, ids);
+        if (from != ids) steps.add(new SameVersion(a, from, ids, from == Namespace.MOJANG ? game(x, from) : null));
+        if (!x.equals(y)) steps.add(new AcrossIds(a, b, ids));
+        if (to != ids) steps.add(new SameVersion(b, ids, to));
+    }
+
+    private void open(List<NameMap> steps, McVersion x, McVersion y) throws MissingData {
+        if (x.equals(y)) return;
+        GameIndex a = game(x, Namespace.MOJANG);
+        GameIndex b = game(y, Namespace.MOJANG);
+        steps.add(new AcrossNames(a.asSource().names(), a, b.asSource().names(), b));
+    }
+}

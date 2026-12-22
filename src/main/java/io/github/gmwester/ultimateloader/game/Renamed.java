@@ -7,6 +7,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.Remapper;
 
 /** A game file with scrambled names, seen under readable ones. */
 public final class Renamed implements GameIndex.Outlines {
@@ -58,9 +63,33 @@ public final class Renamed implements GameIndex.Outlines {
         return method.name;
     }
 
+    /** The class file itself under the new names, for the few classes whose code has to be looked at. */
     @Override
     public byte[] find(String name) {
-        return null; // only outlines can be renamed cheaply
+        byte[] content = scrambled.find(table.mapClass(namespace, Namespace.OFFICIAL, name));
+        if (content == null) return null;
+        ClassWriter writer = new ClassWriter(0);
+        new ClassReader(content).accept(new ClassRemapper(writer, new Remapper(Opcodes.ASM9) {
+            @Override
+            public String map(String hidden) {
+                return to(hidden);
+            }
+
+            @Override
+            public String mapMethodName(String owner, String method, String desc) {
+                if (owner.charAt(0) == '[') return method;
+                MemberInfo found = original.method(owner, method, desc);
+                return found == null || GameIndex.isJavas(found.owner.name) ? method : methodName(found.owner, found);
+            }
+
+            @Override
+            public String mapFieldName(String owner, String field, String desc) {
+                MemberInfo found = original.field(owner, field, desc);
+                MemberNames names = found == null ? null : table.field(Namespace.OFFICIAL, found.owner.name, field);
+                return names == null ? field : names.name(namespace);
+            }
+        }), ClassReader.SKIP_DEBUG);
+        return writer.toByteArray();
     }
 
     @Override
