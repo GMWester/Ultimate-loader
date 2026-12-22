@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="-12.6 -12.6 153.2 153.2">
+  <title>Ultimate Launcher</title>
+  <rect width="128" height="128" rx="28" fill="#20263a"/>
+  <path d="M34 28v41a30 30 0 0 0 60 0V28" fill="none" stroke="#57d9a3" stroke-width="17" stroke-linecap="round"/>
+  <path d="M64 33l17 9.5L64 52l-17-9.500z" fill="#ffd166"/>
+  <path d="M47 42.500L64 52v20l-17-9.500z" fill="#f29f4b"/>
+  <path d="M81 42.500L64 52v20l17-9.500z" fill="#d97b35"/>
+</svg>

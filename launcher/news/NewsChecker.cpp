@@ -51,6 +51,9 @@ void NewsChecker::reloadNews()
         qDebug() << "Ignored request to reload news. Currently reloading already.";
         return;
     }
+    if (m_feedUrl.isEmpty()) {
+        return;
+    }
 
     m_entry = APPLICATION->metacache()->resolveEntry("feed", "feed.xml");
 

@@ -1,3 +1,13 @@
+## Ultimate Launcher
+
+     Ultimate Launcher - Minecraft Launcher with Ultimate Loader built in
+     Copyright (C) 2026 Ultimate Launcher Contributors
+
+     This is a changed version of Prism Launcher. It is not Prism Launcher,
+     and it is not endorsed by or affiliated with the Prism Launcher project.
+     The changes are under the same license as Prism Launcher itself, the GNU
+     General Public License, version 3. See LICENSE.
+
 ## Prism Launcher
 
      Prism Launcher - Minecraft Launcher
