@@ -25,6 +25,7 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test') {
     useJUnitPlatform()
+    environment 'LC_ALL', 'C.UTF-8' // some tests use folder names with letters outside English
     maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
     testLogging {
         events 'failed'
