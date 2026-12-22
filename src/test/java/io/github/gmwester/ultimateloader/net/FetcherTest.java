@@ -97,6 +97,7 @@ class FetcherTest {
     @Test
     void anAnswerThatIsNotFromAWebServerIsRefused() {
         speaksHttp = false;
+        body = "GET /a.txt HTTP/1.1 and more"; // eight bytes are enough for Java to take it for a file
         assertThrows(MissingData.class, () -> new Fetcher(dir).get(url("/a.txt"), null, "a.txt", "x"));
         assertFalse(Files.exists(dir.resolve("a.txt")));
     }
