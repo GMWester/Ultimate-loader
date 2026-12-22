@@ -1,0 +1,57 @@
+plugins {
+    id 'java'
+}
+
+group = 'io.github.gmwester'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.ow2.asm:asm-commons:9.11.1'
+    implementation 'org.ow2.asm:asm-util:9.11.1'
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// The jar has to start inside every Minecraft version, and the oldest ones run on Java 8.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 8
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:-options', '-Xlint:deprecation', '-Xlint:unchecked']
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
+}
+
+tasks.named('jar') {
+    archiveClassifier = 'classes'
+}
+
+// The file people use: our code plus a private copy of ASM.
+tasks.register('loaderJar', PrivateCopy) {
+    jars.from(tasks.named('jar'), configurations.runtimeClasspath)
+    from = 'org.objectweb.asm'
+    to = 'io.github.gmwester.ultimateloader.shaded.asm'
+    output = layout.buildDirectory.file("libs/ultimate-loader-${project.version}.jar")
+    manifest = [
+            'Main-Class'                : 'io.github.gmwester.ultimateloader.Main',
+            'Premain-Class'             : 'io.github.gmwester.ultimateloader.agent.Agent',
+            'Can-Retransform-Classes'   : 'true',
+            'Can-Redefine-Classes'      : 'true',
+            'Implementation-Title'      : 'Ultimate Loader',
+            'Implementation-Version'    : project.version.toString()
+    ]
+}
+
+tasks.named('assemble') {
+    dependsOn 'loaderJar'
+}
