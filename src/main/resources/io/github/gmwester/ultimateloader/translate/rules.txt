@@ -401,3 +401,40 @@ NetworkHooks.openScreen(ServerPlayer, MenuProvider) -> Player.openMenu(MenuProvi
 NetworkHooks.openScreen(ServerPlayer, MenuProvider, BlockPos) -> shims/Menus.open(ServerPlayer, MenuProvider, BlockPos)
 NetworkHooks.openScreen(ServerPlayer, MenuProvider, Consumer) -> shims/Menus.open(ServerPlayer, MenuProvider, Consumer)
 NetworkHooks.getEntitySpawningPacket(Entity) -> new ClientboundAddEntityPacket(Entity, ServerEntity)
+
+# Forge's layers over the game
+class RegisterGuiOverlaysEvent -> RegisterGuiLayersEvent
+class IGuiOverlay -> shims/HudOverlay
+class NamedGuiOverlay -> shims/NamedOverlay
+class VanillaGuiOverlay -> shims/VanillaOverlay
+class ForgeGui -> net/minecraft/client/gui/Gui
+class ExtendedGui -> net/minecraft/client/gui/Gui
+class RenderGuiOverlayEvent -> RenderGuiLayerEvent
+class RenderGuiOverlayEvent$Pre -> RenderGuiLayerEvent$Pre
+class RenderGuiOverlayEvent$Post -> RenderGuiLayerEvent$Post
+RegisterGuiOverlaysEvent.registerBelowAll -> shims/Hud.belowAll
+RegisterGuiOverlaysEvent.registerBelow -> shims/Hud.below
+RegisterGuiOverlaysEvent.registerAbove -> shims/Hud.above
+RegisterGuiOverlaysEvent.registerAboveAll -> shims/Hud.aboveAll
+RenderGuiOverlayEvent.getOverlay() -> shims/Hud.overlay
+RenderGuiOverlayEvent.getWindow() -> Minecraft.getInstance().getWindow()
+RenderGuiEvent.getWindow() -> Minecraft.getInstance().getWindow()
+ForgeGui.shouldDrawSurvivalElements() -> shims/Hud.isSurvival
+ForgeGui.setupOverlayRenderState(boolean, boolean) -> nothing
+ForgeGui.getMinecraft() -> Minecraft.getInstance()
+GuiGraphics.blitNineSliced(ResourceLocation, int, int, int, int, int, int, int, int, int) -> shims/Hud.nineSliced(GuiGraphics, ResourceLocation, int, int, int, int, int, int, int, int, int)
+GuiGraphics.blitNineSliced(ResourceLocation, int, int, int, int, int, int, int, int, int, int) -> shims/Hud.nineSliced(GuiGraphics, ResourceLocation, int, int, int, int, int, int, int, int, int, int)
+GuiGraphics.blitRepeating(ResourceLocation, int, int, int, int, int, int, int, int) -> shims/Hud.repeated
+
+# Forge's settings screens and events that can be called off
+class ConfigScreenHandler$ConfigScreenFactory -> IConfigScreenFactory
+new ConfigScreenHandler$ConfigScreenFactory(BiFunction) -> shims/ConfigScreens.of(BiFunction)
+new ConfigScreenHandler$ConfigScreenFactory(Function) -> shims/ConfigScreens.of(Function)
+IEventBus.post(Event) -> shims/Events.post
+Event.setCanceled(boolean) -> shims/Events.cancel
+Event.isCanceled() -> shims/Events.isCanceled
+Event.isCancelable() -> shims/Events.isCancelable
+ScreenEvent$MouseScrolled.getScrollDelta() -> ScreenEvent$MouseScrolled.getScrollDeltaY()
+RegisterEvent.getForgeRegistry() -> RegisterEvent.getRegistry()
+User.getGameProfile() -> Minecraft.getInstance().getGameProfile()
+PlayerInfo.getSkinLocation() -> PlayerInfo.getSkin().texture() | PlayerInfo.getSkin().body().texturePath()
