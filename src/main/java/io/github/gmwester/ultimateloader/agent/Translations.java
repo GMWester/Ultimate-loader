@@ -180,7 +180,7 @@ final class Translations {
     }
 
     /** Changes with every build of this loader, so that a new one starts afresh. */
-    private static String build() {
+    static String build() {
         try {
             File self = new File(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (self.isFile()) return Files2.hash("SHA-1", self.toPath());

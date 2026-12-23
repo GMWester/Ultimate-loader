@@ -42,6 +42,7 @@ public final class Preparation {
     private final Properties system;
     private final Set<String> open = new TreeSet<>();
     private boolean broughtApi;
+    private LastStart start;
 
     Preparation(Properties system) {
         this.system = system;
@@ -93,6 +94,12 @@ public final class Preparation {
             if (helper != null) asIs.add(ModReader.read(helper));
             translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
         } while (lookAgain(decisions, translations::realVersion));
+        LastStart last = new LastStart(host.gameDir.toAbsolutePath(), host.game + " " + host.loader + " " + Translations.build().replaceAll("(?<=^.{8}).+", ""));
+        last.learn(decisions);
+        for (int i = 0; i < decisions.size(); i++) {
+            String why = decisions.get(i).route() == Route.TRANSLATE ? last.leftOut(decisions.get(i)) : null;
+            if (why != null) decisions.set(i, decisions.get(i).skippedBecause(why));
+        }
         List<Path> fabric = new ArrayList<>();
         if (host.loader.isForgeLike() && hasFabricMods(decisions)) bringFabric(translations, needsFabricApi(decisions), report, fabric, folder);
         List<Decision> foreign = new ArrayList<>();
@@ -120,10 +127,19 @@ public final class Preparation {
             }
         }
         write(host, report);
+        if (!foreign.isEmpty()) {
+            last.begin(foreign);
+            start = last;
+        }
         system.setProperty("fabric.modsFolder", folder.toString());
         system.setProperty("loader.modsDir", folder.toString());
         system.setProperty(FolderRedirect.MODS, folder.toString());
         system.setProperty(FolderRedirect.ROOT, folder.getParent().toString());
+    }
+
+    /** How this start goes from here on, or null when no translated mod takes part in it. */
+    LastStart start() {
+        return start;
     }
 
     /** The files the loader gets unchanged. */

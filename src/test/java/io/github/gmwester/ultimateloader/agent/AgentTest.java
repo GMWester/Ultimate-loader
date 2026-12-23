@@ -100,4 +100,17 @@ class AgentTest {
     void aMissingModsFolderIsFine() {
         assertTrue(new Preparation(system).run("game=1.21.1,loader=fabric,loaderVersion=0.16.10,side=client"));
     }
+
+    @Test
+    void aWorldThatOpensIsNoticed() throws Exception {
+        String source = "package net.minecraft.server; public class MinecraftServer { public MinecraftServer() {} }";
+        byte[] before = io.github.gmwester.ultimateloader.Sources.compile(source).get("net/minecraft/server/MinecraftServer");
+        byte[] after = new Watch().transform(null, "net/minecraft/server/MinecraftServer", null, null, before);
+        assertNull(new Watch().transform(null, "net/minecraft/server/Other", null, null, before));
+        System.clearProperty(Watch.WORLD);
+        io.github.gmwester.ultimateloader.Sources.loader(java.util.Collections.singletonMap("net/minecraft/server/MinecraftServer", after))
+                .loadClass("net.minecraft.server.MinecraftServer").getDeclaredConstructor().newInstance();
+        assertEquals("open", System.getProperty(Watch.WORLD));
+        System.clearProperty(Watch.WORLD);
+    }
 }

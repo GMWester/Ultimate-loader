@@ -29,6 +29,10 @@ public final class Agent {
     private static void prepare(Preparation preparation, String args, Instrumentation instrumentation) {
         if (!preparation.run(args)) return;
         instrumentation.addTransformer(new FolderRedirect());
+        if (preparation.start() != null) {
+            instrumentation.addTransformer(new Watch());
+            Watch.begin(preparation.start());
+        }
         if (preparation.hasFabric()) instrumentation.addTransformer(new StartHook());
         if (!preparation.open().isEmpty()) instrumentation.addTransformer(new AccessOpener(preparation.open()));
     }
