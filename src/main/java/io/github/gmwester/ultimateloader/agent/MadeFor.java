@@ -55,14 +55,22 @@ final class MadeFor {
         }
         McVersion best = null;
         int fewest = Integer.MAX_VALUE;
+        MissingData problem = null;
         for (McVersion version : likely) {
-            int absent = ids.isEmpty() ? Evidence.missing(file.path(), universe.game(version, names), name -> false).size() : universe.absentIds(version, names, ids);
+            int absent;
+            try {
+                absent = ids.isEmpty() ? Evidence.missing(file.path(), universe.game(version, names), name -> false).size() : universe.absentIds(version, names, ids);
+            } catch (MissingData e) {
+                problem = e; // it may still be another one
+                continue;
+            }
             if (absent < fewest) {
                 best = version;
                 fewest = absent;
             }
             if (absent == 0) break;
         }
+        if (best == null && problem != null) throw problem;
         return best;
     }
 
