@@ -198,4 +198,32 @@ class MixinRewriterTest extends MixinBench {
         assertFalse(has(node("mod/mixin/UserMixin"), "indirectly"), "the mod's own helpers count too");
         assertTrue(has(node("mod/mixin/UserMixin"), "fine"));
     }
+
+    @Test
+    void aPlaceIsFollowedIntoTheMethodItMovedTo() {
+        oldGame = new String[] {"package g; public class Mode { public int kind() { return 0; } }", "package g; public class Pen { public void bar() {} public void cross() {} }",
+                "package g; public class Hud { Mode mode; Pen pen; public void draw(Pen p, float part) { p.cross(); if (mode.kind() == 1) pen.bar(); } }"};
+        newGame = new String[] {oldGame[0], oldGame[1], "package g; public class Tick { public float part; }",
+                "package g; public class Hud { Mode mode; Pen pen; public void draw(Pen p, Tick t) { }"
+                        + " private void drawCross(Pen p, Tick t) { if (mode.kind() == 2) p.cross(); } private void drawBar(Pen p, Tick t) { if (mode.kind() == 1) pen.bar(); } }"};
+        rules = "convert Tick -> float: Tick.part\n";
+        translate(null, IMPORTS + "@Mixin(g.Hud.class) public class A { @Inject(method = \"draw\", at = @At(value = \"INVOKE\", target = \"Lg/Mode;kind()I\")) private void mine(g.Pen p, float part, CallbackInfo ci) { p.bar(); } }");
+        MethodNode front = method(node("mod/mixin/A"), "mine");
+        assertEquals("[drawBar(Lg/Pen;Lg/Tick;)V]", value(annotation(front, "Inject"), "method").toString());
+        assertEquals("(Lg/Pen;Lg/Tick;Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V", front.desc);
+        assertTrue(calls(node("mod/mixin/A")).contains("g/Tick.part"));
+        assertEquals(0, notes.count(Notes.Kind.MIXIN));
+    }
+
+    @Test
+    void whatIsNoLongerHandedOverIsMadeWhereARuleSaysHow() {
+        oldGame = new String[] {"package g; public class Stack { }", "package g; public class World { public void draw(Stack s) { } }"};
+        newGame = new String[] {oldGame[0], "package g; public class World { public void draw() { } }"};
+        String mixin = IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"draw\", at = @At(\"HEAD\")) private void mine(g.Stack s, CallbackInfo ci) { } }";
+        translate(null, mixin);
+        assertFalse(has(node("mod/mixin/A"), "mine"));
+        rules = "default Stack -> new Stack()\n";
+        translate(null, mixin);
+        assertTrue(calls(node("mod/mixin/A")).contains("g/Stack.<init>()V"));
+    }
 }

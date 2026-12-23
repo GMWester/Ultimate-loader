@@ -115,6 +115,11 @@ public final class Evidence {
         return ids(jar, ID);
     }
 
+    /** Whether a text is nothing but the id of a method or field, as Fabric's or Forge's mods have them. */
+    static boolean isId(String text) {
+        return text.length() < 80 && text.indexOf('_') > 0 && !text.startsWith("class_") && (ID.matcher(text).matches() || SRG_ID.matcher(text).matches());
+    }
+
     /** Forge's ids for methods and fields, which its mods used until 1.20.4. Later mods may still have some in texts, so only code counts. */
     public static Set<String> srgIds(Path jar) {
         final Set<String> ids = new HashSet<>();

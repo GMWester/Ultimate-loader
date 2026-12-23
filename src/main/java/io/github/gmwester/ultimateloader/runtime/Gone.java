@@ -40,6 +40,23 @@ public final class Gone {
         }
     }
 
+    /** How often a handler may fail. One that fails in every frame would spoil the picture for good otherwise. */
+    private static final int MOST_FAILURES = 40;
+    private static final java.util.concurrent.ConcurrentMap<String, Integer> FAILURES = new ConcurrentHashMap<>();
+    private static volatile boolean anyOff;
+
+    /** Like {@link #failed}, for a change to the game that can be left out when it keeps failing. */
+    public static void handlerFailed(Throwable error, String mod, String where) {
+        failed(error, mod, where);
+        if (FAILURES.merge(where, 1, Integer::sum) != MOST_FAILURES) return;
+        anyOff = true;
+        System.out.println("[Ultimate Loader] " + mod + " keeps failing in " + where + ", so that part is switched off.");
+    }
+
+    public static boolean isOff(String where) {
+        return anyOff && FAILURES.getOrDefault(where, 0) >= MOST_FAILURES;
+    }
+
     @SuppressWarnings("unchecked")
     private static <E extends Throwable> void passOn(Throwable error) throws E {
         throw (E) error;

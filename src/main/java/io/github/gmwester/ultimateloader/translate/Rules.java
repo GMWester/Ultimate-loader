@@ -250,10 +250,11 @@ public final class Rules {
         String[] parts = to.split(":");
         if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": a colon is missing");
         String have = find(from, now.byShortName);
-        String need = find(parts[0].trim(), now.byShortName);
+        boolean primitive = parts[0].trim().matches("boolean|int|long|float|double");
+        String need = primitive ? parts[0].trim() : find(parts[0].trim(), now.byShortName);
         if (have == null || need == null) return;
         List<Use> uses = usable(resolve(parts[1].trim(), now, number));
-        if (!uses.isEmpty()) conversions.put(now.names.cls(have) + ">" + now.names.cls(need), uses.get(0));
+        if (!uses.isEmpty()) conversions.put(now.names.cls(have) + ">" + (primitive ? need : now.names.cls(need)), uses.get(0));
     }
 
     private void override(String gone, String[] now, Side old, Side next, int number) {

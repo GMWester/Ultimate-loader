@@ -68,6 +68,8 @@ public final class ClassRewriter extends Remapper {
     private final GameIndex wide;
     private final Shapes shapes;
     private boolean quiet;
+    /** The old game's members by their ids. Only looked through when a mod has ids in its texts. */
+    private Map<String, MemberInfo> ids;
 
     /**
      * @param source the game the mod was made for, or null when only its ids are known
@@ -119,6 +121,12 @@ public final class ClassRewriter extends Remapper {
     ClassRewriter rules(Rules rules) {
         this.rules = rules;
         shapes.rules(rules);
+        return this;
+    }
+
+    /** Helpers that code already prepared elsewhere calls. */
+    ClassRewriter shims(Set<String> needed) {
+        shapes.shims.addAll(needed);
         return this;
     }
 
@@ -243,6 +251,24 @@ public final class ClassRewriter extends Remapper {
         if (set != null) return set;
         Target above = own.contains(owner) ? overrides(owner, name, desc) : null;
         return above == null || above == GONE ? name : above.name;
+    }
+
+    /** What the member with an id is called now, or null when it is gone. Ids are never used twice, so they do not need an owner. */
+    private String nameOf(String id) {
+        if (source == null) return null;
+        if (ids == null) {
+            ids = new HashMap<>();
+            for (String name : source.asSource().names()) {
+                if (!name.startsWith("net/minecraft/") && !name.startsWith("com/mojang/")) continue;
+                ClassInfo info = source.get(name);
+                for (MemberInfo member : info.methods.values()) if (Evidence.isId(member.name)) ids.putIfAbsent(member.name, member);
+                for (MemberInfo member : info.fields.values()) if (Evidence.isId(member.name)) ids.putIfAbsent(member.name, member);
+            }
+        }
+        MemberInfo member = ids.get(id);
+        if (member == null) return null;
+        Target there = member.desc.startsWith("(") ? names.method(member.owner.name, id, member.desc) : names.field(member.owner.name, id, member.desc);
+        return there == null ? null : there.name;
     }
 
     /** The game method a class takes the place of, as it is in the new game. Null when it is the mod's own idea. */
@@ -574,11 +600,8 @@ public final class ClassRewriter extends Remapper {
             method.name = Unique.prefix(modId, name) + "body$" + method.name;
             method.access = ACC_PRIVATE | ACC_SYNTHETIC | method.access & ACC_STATIC;
             front.visitCode();
-            safely(front, node.version, isStatic ? null : name, takes, name.replace('/', '.') + "." + front.name, () -> {
-                pass(front, isStatic, takes);
-                front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, name, method.name, method.desc, itf);
-                front.visitInsn(result.getOpcode(IRETURN));
-            }, () -> {
+            String where = name.replace('/', '.') + "." + front.name;
+            Runnable otherwise = () -> {
                 MemberInfo parent = isStatic || itf || handler ? null : wide.method(newSuper, front.name, front.desc);
                 if (parent != null && !parent.isAbstract() && !parent.isPrivate() && !parent.owner.isInterface()) {
                     pass(front, false, takes);
@@ -589,7 +612,21 @@ public final class ClassRewriter extends Remapper {
                     Shapes.empty(front, result);
                 }
                 front.visitInsn(result.getOpcode(IRETURN));
-            });
+            };
+            if (handler) {
+                Label on = new Label();
+                front.visitLdcInsn(where);
+                front.visitMethodInsn(INVOKESTATIC, helper, "isOff", "(Ljava/lang/String;)Z", false);
+                front.visitJumpInsn(IFEQ, on);
+                otherwise.run();
+                front.visitLabel(on);
+                if ((node.version & 0xFFFF) >= V1_6) front.visitFrame(F_SAME, 0, null, 0, null);
+            }
+            safely(front, node.version, isStatic ? null : name, takes, where, handler, () -> {
+                pass(front, isStatic, takes);
+                front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, name, method.name, method.desc, itf);
+                front.visitInsn(result.getOpcode(IRETURN));
+            }, otherwise);
             front.visitMaxs(0, 0);
             node.methods.add(front);
         }
@@ -621,7 +658,7 @@ public final class ClassRewriter extends Remapper {
                 body.accept(mv);
                 mv.visitInsn(result.getOpcode(IRETURN));
             } else {
-                safely(mv, node.version, null, arguments(desc), risk, () -> {
+                safely(mv, node.version, null, arguments(desc), risk, false, () -> {
                     body.accept(mv);
                     mv.visitInsn(result.getOpcode(IRETURN));
                 }, () -> {
@@ -1113,9 +1150,16 @@ public final class ClassRewriter extends Remapper {
                 return only;
             }
 
-            /** Mods look classes up by name too. */
+            /** Mods look classes up by name too, and members by the ids they had. */
             @Override
             public void visitLdcInsn(Object value) {
+                if (value instanceof String && Evidence.isId((String) value)) {
+                    String there = nameOf((String) value);
+                    if (there != null) {
+                        mv.visitLdcInsn(there);
+                        return;
+                    }
+                }
                 if (value instanceof String && ((String) value).matches("(?:net|com)[./](?:minecraft|mojang)[./][\\w./$]+")) {
                     String text = (String) value;
                     boolean dots = text.indexOf('/') < 0;
@@ -1132,7 +1176,7 @@ public final class ClassRewriter extends Remapper {
 
     /** Writes code so that a failure in it is noted and followed by something else. Both parts have to return. */
 
-    private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, Runnable attempt, Runnable otherwise) {
+    private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, boolean handler, Runnable attempt, Runnable otherwise) {
         Label start = new Label();
         Label end = new Label();
         mv.visitTryCatchBlock(start, end, end, "java/lang/Throwable");
@@ -1147,7 +1191,7 @@ public final class ClassRewriter extends Remapper {
         }
         mv.visitLdcInsn(modId);
         mv.visitLdcInsn(what);
-        mv.visitMethodInsn(INVOKESTATIC, helper, "failed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", false);
+        mv.visitMethodInsn(INVOKESTATIC, helper, handler ? "handlerFailed" : "failed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", false);
         otherwise.run();
     }
 

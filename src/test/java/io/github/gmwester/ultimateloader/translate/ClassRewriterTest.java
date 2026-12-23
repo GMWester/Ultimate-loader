@@ -236,4 +236,41 @@ class ClassRewriterTest {
                         + " public static Object run() { return count(Mod.class) + \", \" + count(Other.class); } }",
                 "package mod; @net.neoforged.fml.common.EventBusSubscriber public class Other { @net.neoforged.bus.api.SubscribeEvent public static void b(g.Hurt t) {} }"));
     }
+
+    @Test
+    void idsInTextsAreFollowed() {
+        Map<String, byte[]> game = Sources.compile("package net.minecraft; public class World { public int f_12_; public void method_34() {} }");
+        GameIndex index = new GameIndex(source(game));
+        io.github.gmwester.ultimateloader.link.NameMap names = new io.github.gmwester.ultimateloader.link.NameMap() {
+            @Override
+            public String cls(String name) {
+                return name;
+            }
+
+            @Override
+            public io.github.gmwester.ultimateloader.link.Target method(String owner, String name, String desc) {
+                return new io.github.gmwester.ultimateloader.link.Target(owner, "tick", desc);
+            }
+
+            @Override
+            public io.github.gmwester.ultimateloader.link.Target field(String owner, String name, String desc) {
+                return new io.github.gmwester.ultimateloader.link.Target(owner, "time", desc);
+            }
+        };
+        byte[] mod = new ClassRewriter("t", names, index, index, new Notes()).rewrite(
+                Sources.compile("public class Mod { String[] all = {\"f_12_\", \"method_34\", \"field_99\", \"the f_12_\"}; }")).classes.get("Mod");
+        java.util.List<Object> texts = new java.util.ArrayList<>();
+        new org.objectweb.asm.ClassReader(mod).accept(new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {
+            @Override
+            public org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        texts.add(value);
+                    }
+                };
+            }
+        }, 0);
+        assertEquals("[time, tick, field_99, the f_12_]", texts.toString());
+    }
 }

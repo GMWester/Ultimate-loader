@@ -31,7 +31,8 @@ final class Shapes {
     }
 
     private Rules.Use conversion(Type from, Type to) {
-        return rules == null || from.getSort() != Type.OBJECT || to.getSort() != Type.OBJECT ? null : rules.conversion(from.getInternalName(), to.getInternalName());
+        if (rules == null || from.getSort() != Type.OBJECT || to.getSort() == Type.ARRAY || to.getSort() == Type.VOID) return null;
+        return rules.conversion(from.getInternalName(), isPrimitive(to) ? to.getClassName() : to.getInternalName());
     }
 
     /** For each argument that is needed, which of those at hand supplies it, or -1. Their order is kept. */
@@ -59,7 +60,7 @@ final class Shapes {
     /** 0 when one cannot stand in for the other. */
     private int fit(Type have, Type need) {
         if (have.equals(need)) return 4;
-        if (isPrimitive(have) != isPrimitive(need)) return 0;
+        if (isPrimitive(have) != isPrimitive(need)) return conversion(have, need) != null ? 2 : 0;
         if (isPrimitive(have)) return NUMBERS.indexOf(have.getDescriptor()) >= 0 && NUMBERS.indexOf(need.getDescriptor()) >= 0 ? 1 : 0;
         if (have.getSort() == Type.ARRAY || need.getSort() == Type.ARRAY) return need.getDescriptor().equals("Ljava/lang/Object;") ? 1 : 0;
         if (need.getInternalName().equals("java/lang/Object")) return 1;
@@ -92,18 +93,6 @@ final class Shapes {
             empty(mv, to);
         } else if (to.getSort() == Type.VOID) {
             drop(mv, from);
-        } else if (isPrimitive(from) && isPrimitive(to) && fit(from, to) > 0) {
-            number(mv, from, to);
-        } else if (isPrimitive(from)) {
-            box(mv, from);
-            convert(mv, Type.getObjectType(wrapper(from)), to);
-        } else if (isPrimitive(to)) {
-            if (from.getInternalName().equals(wrapper(to))) {
-                unpack(mv, to);
-            } else {
-                drop(mv, from);
-                empty(mv, to);
-            }
         } else if (conversion(from, to) != null && fit(from, to) == 2) {
             Rules.Use use = conversion(from, to);
             Type last = from;
@@ -120,10 +109,24 @@ final class Shapes {
                 last = call(mv, use);
                 for (Rules.Use next : use.then) last = call(mv, next);
             }
-            if (!last.equals(to)) {
+            if (isPrimitive(to)) {
+                if (isPrimitive(last)) convert(mv, last, to);
+            } else if (!last.equals(to)) {
                 mv.visitLdcInsn(to);
                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "as", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
                 mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
+            }
+        } else if (isPrimitive(from) && isPrimitive(to) && fit(from, to) > 0) {
+            number(mv, from, to);
+        } else if (isPrimitive(from)) {
+            box(mv, from);
+            convert(mv, Type.getObjectType(wrapper(from)), to);
+        } else if (isPrimitive(to)) {
+            if (from.getInternalName().equals(wrapper(to))) {
+                unpack(mv, to);
+            } else {
+                drop(mv, from);
+                empty(mv, to);
             }
         } else if (fit(from, to) == 0) {
             // It may still be the right kind of object. If not, nothing is better than a crash.
@@ -385,7 +388,7 @@ final class Shapes {
     }
 
     /** Something the mod does not give because it did not exist back then. */
-    private void fill(MethodVisitor mv, Type type) {
+    void fill(MethodVisitor mv, Type type) {
         if (type.getSort() != Type.OBJECT || helper.isEmpty() || GameIndex.isJavas(type.getInternalName())) {
             empty(mv, type);
             return;
@@ -398,6 +401,11 @@ final class Shapes {
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "or", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
         }
         mv.visitTypeInsn(Opcodes.CHECKCAST, type.getInternalName());
+    }
+
+    /** Whether something can be given for a type where nobody has one. */
+    boolean canMake(Type type) {
+        return type.getSort() == Type.OBJECT && rules != null && rules.otherwise(type.getInternalName()) != null;
     }
 
     /** Whether an object that is needed would have to be left empty. */

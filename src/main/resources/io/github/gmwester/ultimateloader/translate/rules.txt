@@ -22,6 +22,7 @@
 new ResourceLocation(String) | new Identifier(String) <-> ResourceLocation.parse(String) | Identifier.parse(String)
 new ResourceLocation(String, String) | new Identifier(String, String) <-> ResourceLocation.fromNamespaceAndPath(String, String) | Identifier.fromNamespaceAndPath(String, String)
 ResourceLocation.withDefaultNamespace(String) -> new ResourceLocation(String)
+ResourceLocation.isValidResourceLocation(String) -> shims/Names.isValid | shims/Names.isValidIdentifier
 
 # Texts: classes until 1.18, functions since 1.19.
 class TextComponent -> MutableComponent
@@ -144,6 +145,7 @@ raw com/mojang/serialization/DataResult.getOrThrow(ZLjava/util/function/Consumer
 # 1.20.5: the view
 PoseStack.mulPoseMatrix(Matrix4f) -> PoseStack.mulPose(Matrix4f)
 RenderSystem.getModelViewStack() -> shims/ViewStack.get
+default PoseStack -> new PoseStack()
 VertexConsumer.normal(Matrix3f, float, float, float) -> shims/Drawing.normal
 Level.dimensionTypeId() -> Level.dimensionTypeRegistration().unwrapKey()
 
@@ -195,6 +197,7 @@ GameRenderer.getPositionTexLightmapColorShader() -> GameRenderer.getPositionColo
 Minecraft.getFrameTime() -> Minecraft.getTimer().getGameTimeDeltaPartialTick(boolean) | Minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(boolean)
 Minecraft.getDeltaFrameTime() -> Minecraft.getTimer().getRealtimeDeltaTicks() | Minecraft.getDeltaTracker().getRealtimeDeltaTicks()
 Minecraft.getTimer() -> Minecraft.getDeltaTracker()
+convert DeltaTracker -> float: shims/Ticks.part(DeltaTracker)
 
 # ---------------------------------------------------------------- 1.21.2
 class InteractionResultHolder -> shims/InteractionResultHolder

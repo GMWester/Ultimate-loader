@@ -119,4 +119,25 @@ class CallHandlersTest extends MixinBench {
         assertEquals("(Lg/Painter;Lg/Ticks;Z)Z", front("may").desc);
         assertEquals(true, run("may", Object.class, Object.class, true));
     }
+
+    @Test
+    void aHandlerThatKeepsFailingIsSwitchedOff() throws Exception {
+        translate(null, "package mod; public class Count { public static int n; }",
+                IMPORTS + "@Mixin(g.Client.class) public class A { @Inject(method = \"run\", at = @At(\"HEAD\")) public void bad(String why, CallbackInfo ci) { mod.Count.n++; why.length(); }"
+                        + " @ModifyArg(method = \"run\", index = 2, " + DRAW + ") public boolean worse(boolean all) { mod.Count.n++; throw new IllegalStateException(); } }");
+        Map<String, byte[]> all = new TreeMap<>(Sources.compile(ANNOTATIONS));
+        all.putAll(Sources.compile(newGame));
+        all.putAll(classes);
+        ClassLoader loader = Sources.loader(all);
+        Object self = loader.loadClass("mod.mixin.A").getDeclaredConstructor().newInstance();
+        java.lang.reflect.Field count = loader.loadClass("mod.Count").getField("n");
+        for (Method method : self.getClass().getDeclaredMethods()) {
+            if (!method.getName().equals("bad") && !method.getName().equals("worse")) continue;
+            count.setInt(null, 0);
+            Object last = null;
+            for (int i = 0; i < 100; i++) last = method.getName().equals("bad") ? method.invoke(self, null, null, null) : method.invoke(self, true);
+            assertEquals(40, count.getInt(null), method.toString());
+            if (method.getName().equals("worse")) assertEquals(true, last); // what the game had stays
+        }
+    }
 }

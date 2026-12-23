@@ -56,10 +56,14 @@ final class MixinRewriter {
     private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
     private static final String CALLBACK = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
     private static final String[] LISTS = {"mixins", "client", "server"};
+    /** How many calls before and after a place say where it is. */
+    private static final int NEAR = 6;
 
     static final class Result {
         final Map<String, byte[]> classes = new LinkedHashMap<>();
         final Map<String, byte[]> resources = new LinkedHashMap<>();
+        /** Helpers that are called from what was added. */
+        final Set<String> shims = new java.util.TreeSet<>();
         /** The mod's own members that have to follow the name of a game member: {@code owner.name + desc} to new name. */
         final Map<String, String> renamed = new HashMap<>();
     }
@@ -103,6 +107,7 @@ final class MixinRewriter {
 
     MixinRewriter rules(Rules rules) {
         this.rules = rules;
+        shapes.rules(rules);
         return this;
     }
 
@@ -131,6 +136,7 @@ final class MixinRewriter {
         }
         if (!replaced.isEmpty()) followReplaced();
         result.classes.putAll(made);
+        result.shims.addAll(shapes.shims);
         return result;
     }
 
@@ -791,15 +797,22 @@ final class MixinRewriter {
         final MemberInfo method;
         /** What the mod thinks the method takes, in new names. Null when it did not say and could not be found. */
         final String expected;
+        /** The same method in the game the mod was made for, in that game's names. Null when that is not known. */
+        final Target old;
         /** The call inside it that the handler is about, if any. */
         CallHandlers.Call call;
         /** Whether there are several such calls that are not alike. */
         boolean mixed;
 
         Spot(String text, MemberInfo method, String expected) {
+            this(text, method, expected, null);
+        }
+
+        Spot(String text, MemberInfo method, String expected, Target old) {
             this.text = text;
             this.method = method;
             this.expected = expected;
+            this.old = old;
         }
 
         boolean changed() {
@@ -822,9 +835,12 @@ final class MixinRewriter {
     private boolean inject(Work work, MethodNode handler, AnnotationNode injector, List<MethodNode> added) {
         List<Spot> spots = new ArrayList<>();
         for (Object text : list(value(injector, "method"))) spots(work, work.known(text.toString()), spots);
-        for (Iterator<Spot> it = spots.iterator(); it.hasNext(); ) {
+        for (java.util.ListIterator<Spot> it = spots.listIterator(); it.hasNext(); ) {
             Spot spot = it.next();
-            if (!points(work, injector, spot)) it.remove();
+            if (points(work, injector, spot)) continue;
+            Spot moved = injector.desc.equals(INJECT) ? moved(work, injector, spot) : null;
+            if (moved != null && points(work, injector, moved)) it.set(moved);
+            else it.remove();
         }
         if (spots.isEmpty()) return false;
         List<String> texts = new ArrayList<>();
@@ -898,7 +914,70 @@ final class MixinRewriter {
             found = all.get(0);
         }
         boolean brief = selector.desc == null && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
-        return new Spot(Selector.write(null, there.name, selector.amount, brief ? null : found.desc, false), found, expected);
+        return new Spot(Selector.write(null, there.name, selector.amount, brief ? null : found.desc, false), found, expected, desc == null ? null : new Target(from, selector.name, desc));
+    }
+
+    /** What a method calls, in order. Entries look like {@code owner.name}, since shapes change more often than names. */
+    private static List<String> calls(MethodNode method, NameMap names) {
+        List<String> calls = new ArrayList<>();
+        for (AbstractInsnNode insn : method.instructions) {
+            if (!(insn instanceof MethodInsnNode)) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            Target there = names == null || GameIndex.isJavas(call.owner) ? null : names.method(call.owner, call.name, call.desc);
+            calls.add(there != null ? there.owner + "." + there.name : call.owner + "." + call.name);
+        }
+        return calls;
+    }
+
+    /**
+     * Looks for the code around a place in another method of the same class, for when the game's authors split a method up.
+     * Returns null when it is not clear where it went.
+     */
+    private Spot moved(Work work, AnnotationNode injector, Spot spot) {
+        List<?> ats = list(value(injector, "at"));
+        if (source == null || spot.method == null || spot.old == null || ats.size() != 1 || value(injector, "slice") != null) return null;
+        AnnotationNode at = (AnnotationNode) ats.get(0);
+        Object written = value(at, "target");
+        Selector selector = written == null || !String.valueOf(value(at, "value")).startsWith("INVOKE") ? null : Selector.parse(work.known(written.toString()));
+        if (selector == null || selector.owner == null || selector.desc == null || selector.field) return null;
+        byte[] content = source.asSource().find(spot.old.owner);
+        if (content == null) return null;
+        ClassNode before = new ClassNode();
+        new ClassReader(content).accept(before, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        Target there = names.method(selector.owner, selector.name, selector.desc);
+        ClassNode now = targetNode(spot.method.owner.name);
+        if (there == null || now == null) return null;
+        String wanted = there.owner + "." + there.name;
+        Map<String, Integer> near = new HashMap<>(); // the closer, the more it counts, and what comes next a bit more
+        for (MethodNode method : before.methods) {
+            if (!method.name.equals(spot.old.name) || !method.desc.equals(spot.old.desc)) continue;
+            List<String> calls = calls(method, names);
+            int place = calls.indexOf(wanted);
+            if (place < 0) return null;
+            for (int i = Math.max(0, place - NEAR); i < Math.min(calls.size(), place + NEAR + 1); i++) {
+                near.merge(calls.get(i), (NEAR + 1 - Math.abs(i - place)) * 2 + (i > place ? 1 : 0), Math::max);
+            }
+        }
+        near.remove(wanted);
+        MethodNode best = null;
+        int most = 0;
+        boolean clear = false;
+        for (MethodNode method : now.methods) {
+            Set<String> calls = new HashSet<>(calls(method, null));
+            if (!calls.contains(wanted) || method.name.startsWith("<")) continue;
+            int score = 0;
+            for (String call : calls) score += near.getOrDefault(call, 0);
+            clear = score != most && (clear || score > most);
+            if (score <= most) continue;
+            most = score;
+            best = method;
+        }
+        if (best == null || !clear) return null;
+        MemberInfo method = host.get(spot.method.owner.name).methods.get(best.name + best.desc);
+        if (method == null || method.isStatic() != spot.method.isStatic()) return null;
+        adapted = true;
+        set(at, "ordinal", null);
+        return new Spot(Selector.write(null, best.name, "", best.desc, false), method, spot.expected, spot.old);
     }
 
     /** Translates where inside the method a handler goes, and says whether that place is still there. */
@@ -1069,7 +1148,7 @@ final class MixinRewriter {
         for (int i = 0; i < callback; i++) need[i] = Type.getType(names.desc(takes[i].getDescriptor()));
         int[] from = shapes.match(have, need);
         for (int i = 0; i < callback; i++) {
-            if (from[i] < 0 && !Shapes.isPrimitive(need[i])) return false; // nothing would be there, and the handler does not expect that
+            if (from[i] < 0 && !Shapes.isPrimitive(need[i]) && !shapes.canMake(need[i])) return false; // nothing would be there, and the handler does not expect that
         }
         Type[] all = Arrays.copyOf(have, have.length + 1);
         all[have.length] = takes[callback];
@@ -1091,7 +1170,7 @@ final class MixinRewriter {
             if (!isStatic) front.visitVarInsn(ALOAD, 0);
             for (int i = 0; i < used.length - 1; i++) {
                 if (used[i] < 0) {
-                    Shapes.empty(front, need[i]);
+                    shapes.fill(front, need[i]);
                 } else {
                     front.visitVarInsn(all[used[i]].getOpcode(ILOAD), local[used[i]]);
                     shapes.convert(front, all[used[i]], need[i]);

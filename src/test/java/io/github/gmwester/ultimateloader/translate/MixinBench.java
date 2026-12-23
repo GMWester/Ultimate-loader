@@ -52,6 +52,8 @@ abstract class MixinBench {
 
     String[] oldGame;
     String[] newGame;
+    /** Rules like those that come with the loader, for these games. */
+    String rules = "";
     Notes notes;
     Map<String, Object> config;
     Map<String, byte[]> classes;
@@ -101,9 +103,11 @@ abstract class MixinBench {
         for (String name : list) json.append(json.charAt(json.length() - 1) == '[' ? "" : ",").append('"').append(name).append('"');
         resources.put("mod.mixins.json", json.append("]}").toString().getBytes(StandardCharsets.UTF_8));
         if (refmap != null) resources.put("r.json", refmap.getBytes(StandardCharsets.UTF_8));
-        MixinRewriter rewriter = new MixinRewriter("mod", names, from, host, notes);
+        io.github.gmwester.ultimateloader.link.NameMap same = new io.github.gmwester.ultimateloader.link.Chain();
+        Rules parsed = Rules.parse(rules, new Shims(new java.util.HashMap<>()), before.keySet(), from, same, after.keySet(), host, same);
+        MixinRewriter rewriter = new MixinRewriter("mod", names, from, host, notes).rules(parsed);
         MixinRewriter.Result prepared = rewriter.rewrite(java.util.Collections.singletonList("mod.mixins.json"), mod, resources);
-        Rewritten rewritten = new ClassRewriter("mod", names, from, host, notes).rename(prepared.renamed).rewrite(prepared.classes);
+        Rewritten rewritten = new ClassRewriter("mod", names, from, host, notes).rename(prepared.renamed).rules(parsed).shims(prepared.shims).rewrite(prepared.classes);
         classes = rewritten.classes;
         open = rewritten.open;
         config = Json.parseObject(new String(prepared.resources.get("mod.mixins.json"), StandardCharsets.UTF_8));
@@ -136,6 +140,10 @@ abstract class MixinBench {
         if (method.visibleAnnotations != null) all.addAll(method.visibleAnnotations);
         if (method.invisibleAnnotations != null) all.addAll(method.invisibleAnnotations);
         return all.stream().filter(a -> a.desc.endsWith("/" + simpleName + ";")).findFirst().orElse(null);
+    }
+
+    static String calls(ClassNode node) {
+        return node.methods.stream().map(m -> calls(m)).collect(Collectors.joining());
     }
 
     static String calls(MethodNode method) {
