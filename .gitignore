@@ -6,3 +6,4 @@ out/
 .superpowers/
 /run/
 /tools/matrix/work/
+__pycache__/

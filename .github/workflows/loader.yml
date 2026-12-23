@@ -1,0 +1,38 @@
+# Builds the loader and runs its tests. The finished file is attached to each run under "Artifacts".
+name: Build the loader
+
+on:
+  push:
+    branches-ignore: [prism-launcher]
+    tags-ignore: ['**']
+    paths-ignore: ['**.md']
+  pull_request:
+    branches-ignore: [prism-launcher]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Tests and file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Java 21
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          "$JAVA_HOME_21_X64/bin/java" -version
+
+      - name: Build and test
+        run: ./gradlew --no-daemon test loaderJar
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ultimate-loader
+          path: build/libs/ultimate-loader-*.jar
+          if-no-files-found: error
