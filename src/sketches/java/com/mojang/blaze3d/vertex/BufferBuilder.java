@@ -37,4 +37,10 @@ public class BufferBuilder implements VertexConsumer {
 
     @Override
     public native void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light, float normalX, float normalY, float normalZ);
+
+    /** Until 1.20.6. */
+    public native RenderedBuffer end();
+
+    /** Until 1.20.6. */
+    public static class RenderedBuffer {}
 }

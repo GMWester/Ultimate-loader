@@ -178,6 +178,18 @@ class RulesTest {
     }
 
     @Test
+    void helpersFollowClassesThatWereOnlyRenamedOrMoved() throws Exception {
+        String[] before = {"package net.minecraft.a; public class ResourceLocation { public ResourceLocation(String s) { } }", "package net.minecraft.a; public class Util { public static String old(ResourceLocation r) { return null; } }"};
+        String[] after = {"package net.minecraft.b; public class Identifier { public String text; public Identifier(String s) { text = s; } }",
+                "package net.minecraft.b; public class Util { public interface Job { String go(Identifier i); } public static String run(Job j, Identifier i) { return j.go(i); } }"};
+        // Written with the old name and in the old package.
+        Map<String, byte[]> sketch = Sources.compile(after[0].replace("Identifier", "ResourceLocation").replace("minecraft.b", "minecraft.a"), after[1].replace("Identifier", "ResourceLocation").replace("minecraft.b", "minecraft.a"));
+        Shims shims = new Shims(Sources.compile(sketch, "package io.github.gmwester.ultimateloader.shims; import net.minecraft.a.*; public class Names { public static String now(ResourceLocation r) { return Util.run(x -> x.text + \"!\", r); } }"));
+        assertEquals("a!", play(before, after, "class ResourceLocation -> Identifier\nnew ResourceLocation(String) -> new Identifier(String)\nnet/minecraft/a/Util.old(ResourceLocation) -> shims/Names.now(ResourceLocation)\n",
+                "import net.minecraft.a.*; public class Mod { public static Object run() { return Util.old(new ResourceLocation(\"a\")); } }", shims));
+    }
+
+    @Test
     void theGamesOwnClassIsMeantWhenALibraryHasOneOfTheSameName() throws Exception {
         String library = "package lib; public class Text { public static String of(String s) { return \"library\"; } }";
         assertEquals("game", play(new String[] {"package net.minecraft.a; public class Old { public static int N = 1; public static String of(String s) { return s; } }", library},

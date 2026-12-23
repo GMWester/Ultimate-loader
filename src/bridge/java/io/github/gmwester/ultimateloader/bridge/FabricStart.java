@@ -19,32 +19,31 @@ public final class FabricStart {
         started = true;
         Registries.open(registrar);
         FabricLoaderImpl loader = FabricLoaderImpl.INSTANCE;
-        int count = 0;
+        java.util.Set<String> all = new java.util.HashSet<>();
         for (EntrypointContainer<PreLaunchEntrypoint> e : loader.getEntrypointContainers("preLaunch", PreLaunchEntrypoint.class)) {
-            attempt(e, "preLaunch", () -> e.getEntrypoint().onPreLaunch());
+            attempt(e, "preLaunch", all, () -> e.getEntrypoint().onPreLaunch());
         }
         for (EntrypointContainer<ModInitializer> e : loader.getEntrypointContainers("main", ModInitializer.class)) {
-            count += attempt(e, "main", () -> e.getEntrypoint().onInitialize());
+            attempt(e, "main", all, () -> e.getEntrypoint().onInitialize());
         }
         if (FabricMods.isClient()) {
             for (EntrypointContainer<ClientModInitializer> e : loader.getEntrypointContainers("client", ClientModInitializer.class)) {
-                attempt(e, "client", () -> e.getEntrypoint().onInitializeClient());
+                attempt(e, "client", all, () -> e.getEntrypoint().onInitializeClient());
             }
         } else {
             for (EntrypointContainer<DedicatedServerModInitializer> e : loader.getEntrypointContainers("server", DedicatedServerModInitializer.class)) {
-                attempt(e, "server", () -> e.getEntrypoint().onInitializeServer());
+                attempt(e, "server", all, () -> e.getEntrypoint().onInitializeServer());
             }
         }
-        say("Started " + count + " Fabric mods.");
+        say("Started " + all.size() + " Fabric mods.");
     }
 
-    private static int attempt(EntrypointContainer<?> entry, String key, Runnable start) {
+    private static void attempt(EntrypointContainer<?> entry, String key, java.util.Set<String> started, Runnable start) {
         try {
             start.run();
-            return 1;
+            started.add(entry.getProvider().getMetadata().getId());
         } catch (RuntimeException | LinkageError e) {
             failed(entry.getProvider(), key, e);
-            return 0;
         }
     }
 

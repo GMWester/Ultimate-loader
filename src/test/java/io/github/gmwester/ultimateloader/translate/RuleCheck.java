@@ -2,6 +2,7 @@ package io.github.gmwester.ultimateloader.translate;
 
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
+import io.github.gmwester.ultimateloader.game.Libraries;
 import io.github.gmwester.ultimateloader.link.Universe;
 import io.github.gmwester.ultimateloader.mod.Loader;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
@@ -44,7 +45,13 @@ public final class RuleCheck {
             } else {
                 jars.addAll(new LoaderApi(fetcher).jars(loader, version));
             }
-            index = new GameIndex(universe.game(version, Namespace.MOJANG).asSource(), new JarSet(jars));
+            // As they are shipped: with the names the game runs with.
+            Namespace names = Universe.namesAtRuntime(loader, version);
+            io.github.gmwester.ultimateloader.link.NameMap back = universe.between(names, version, Namespace.MOJANG, version);
+            index = new GameIndex(universe.game(version, Namespace.MOJANG).asSource(), new Libraries(new JarSet(jars), name -> {
+                String there = back.cls(name);
+                return there == null ? name : there;
+            }));
         }
 
         private static Path unpack(Path jar, String entry) throws Exception {

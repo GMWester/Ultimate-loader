@@ -310,10 +310,20 @@ final class Translations {
     private Rules rules(McVersion version, Namespace from, Namespace to, GameIndex source) throws MissingData {
         if (version.before("1.14.4") || host.game.before("1.14.4")) return null;
         Namespace real = Namespace.MOJANG;
-        GameIndex old = new GameIndex(universe.game(version, real).asSource(), new Libraries(source.asSource()));
-        GameIndex now = new GameIndex(universe.game(host.game, real).asSource(), new Libraries(game().asSource()));
+        GameIndex old = new GameIndex(universe.game(version, real).asSource(), libraries(source, version, from));
+        GameIndex now = new GameIndex(universe.game(host.game, real).asSource(), libraries(game(), host.game, to));
         return Rules.load(old.asSource().names(), old, universe.between(real, version, from, version), now.asSource().names(), now,
                 universe.between(real, host.game, to, host.game));
+    }
+
+    /** Libraries such as Fabric API mention the game's classes, and the rules only know Mojang's names for those. */
+    private Libraries libraries(GameIndex all, McVersion version, Namespace names) throws MissingData {
+        if (names == Namespace.MOJANG) return new Libraries(all.asSource());
+        io.github.gmwester.ultimateloader.link.NameMap back = universe.between(names, version, Namespace.MOJANG, version);
+        return new Libraries(all.asSource(), name -> {
+            String there = back.cls(name);
+            return there == null ? name : there;
+        });
     }
 
     private synchronized GameIndex game() throws MissingData {

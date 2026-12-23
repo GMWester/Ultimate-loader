@@ -5,5 +5,5 @@ import net.minecraft.core.RegistryAccess;
 
 /** A sketch. */
 public class RegistryFriendlyByteBuf extends FriendlyByteBuf {
-    public RegistryFriendlyByteBuf(ByteBuf buffer, RegistryAccess access) { throw new AssertionError(); }
+    public RegistryFriendlyByteBuf(ByteBuf buffer, RegistryAccess access) { super(buffer); }
 }

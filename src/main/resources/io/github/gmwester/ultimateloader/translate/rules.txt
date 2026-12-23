@@ -160,7 +160,7 @@ class BufferBuilder$RenderedBuffer -> MeshData
 class BufferBuilder$DrawState -> MeshData$DrawState
 new BufferBuilder(int) -> shims/Drawing.builder(int)
 BufferBuilder.begin(VertexFormat$Mode, VertexFormat) -> shims/Drawing.begin
-BufferBuilder.end() -> shims/Drawing.end
+BufferBuilder.end() -> shims/Drawing.end | shims/Finished.end
 BufferBuilder.endOrDiscardIfEmpty() -> shims/Drawing.endUnlessEmpty
 BufferBuilder.building() -> shims/Drawing.isBuilding
 BufferBuilder.isCurrentBatchEmpty() -> shims/Drawing.isEmpty(BufferBuilder)
@@ -170,7 +170,7 @@ BufferBuilder$RenderedBuffer.isEmpty() -> shims/Drawing.isEmpty(MeshData)
 BufferBuilder$RenderedBuffer.release() -> MeshData.close()
 Tesselator.getBuilder() -> shims/Drawing.builder(Tesselator)
 Tesselator.end() -> shims/Drawing.draw(Tesselator)
-BufferUploader.end(BufferBuilder) -> shims/Drawing.draw(BufferBuilder)
+BufferUploader.end(BufferBuilder) -> shims/Drawing.draw(BufferBuilder) | shims/Finished.draw
 RenderType.end(BufferBuilder, VertexSorting) -> shims/Drawing.draw(RenderType, BufferBuilder, VertexSorting)
 MultiBufferSource.immediateWithBuffers(Map, BufferBuilder) -> shims/Drawing.source
 convert BufferBuilder -> ByteBufferBuilder: shims/Drawing.bytes(BufferBuilder)
@@ -284,6 +284,34 @@ override Renderable.render(GuiGraphics, int, int, float) <- Renderable.extractRe
 override Screen.render(GuiGraphics, int, int, float) <- Screen.extractRenderState
 override AbstractWidget.renderWidget(GuiGraphics, int, int, float) <- AbstractWidget.extractWidgetRenderState
 
+# ---------------------------------------------------------------- Fabric API: channels until 1.20.4
+class ServerPlayNetworking$PlayChannelHandler -> shims/ServerHandler
+class ServerPlayNetworking$PlayPacketHandler -> shims/ServerPacketHandler
+class ClientPlayNetworking$PlayChannelHandler -> shims/ClientHandler
+class ClientPlayNetworking$PlayPacketHandler -> shims/ClientPacketHandler
+class net/fabricmc/fabric/api/networking/v1/FabricPacket -> shims/FabricPacket
+class net/fabricmc/fabric/api/networking/v1/PacketType -> shims/PacketType
+ServerPlayNetworking.registerGlobalReceiver(ResourceLocation, ServerPlayNetworking$PlayChannelHandler) -> shims/Channels.receive(ResourceLocation, shims/ServerHandler)
+ServerPlayNetworking.registerGlobalReceiver(networking/v1/PacketType, ServerPlayNetworking$PlayPacketHandler) -> shims/Channels.receive(shims/PacketType, shims/ServerPacketHandler)
+ServerPlayNetworking.registerReceiver(ServerGamePacketListenerImpl, ResourceLocation, ServerPlayNetworking$PlayChannelHandler) -> shims/Channels.receive(ServerGamePacketListenerImpl, ResourceLocation, shims/ServerHandler)
+ServerPlayNetworking.registerReceiver(ServerGamePacketListenerImpl, networking/v1/PacketType, ServerPlayNetworking$PlayPacketHandler) -> shims/Channels.receive(ServerGamePacketListenerImpl, shims/PacketType, shims/ServerPacketHandler)
+ServerPlayNetworking.send(ServerPlayer, ResourceLocation, FriendlyByteBuf) -> shims/Channels.send(ServerPlayer, ResourceLocation, FriendlyByteBuf)
+ServerPlayNetworking.send(ServerPlayer, FabricPacket) -> shims/Channels.send(ServerPlayer, shims/FabricPacket)
+ServerPlayNetworking.canSend(ServerPlayer, networking/v1/PacketType) -> shims/Channels.canSend(ServerPlayer, shims/PacketType)
+ServerPlayNetworking.canSend(ServerGamePacketListenerImpl, networking/v1/PacketType) -> shims/Channels.canSend(ServerGamePacketListenerImpl, shims/PacketType)
+ServerPlayNetworking.createS2CPacket(ResourceLocation, FriendlyByteBuf) -> shims/Channels.packet
+PacketSender.sendPacket(ResourceLocation, FriendlyByteBuf) -> shims/Channels.reply(PacketSender, ResourceLocation, FriendlyByteBuf)
+PacketSender.sendPacket(FabricPacket) -> shims/Channels.reply(PacketSender, shims/FabricPacket)
+PacketSender.createPacket(ResourceLocation, FriendlyByteBuf) -> shims/Channels.packet
+ClientPlayNetworking.registerGlobalReceiver(ResourceLocation, ClientPlayNetworking$PlayChannelHandler) -> shims/ClientChannels.receive(ResourceLocation, shims/ClientHandler)
+ClientPlayNetworking.registerGlobalReceiver(networking/v1/PacketType, ClientPlayNetworking$PlayPacketHandler) -> shims/ClientChannels.receive(shims/PacketType, shims/ClientPacketHandler)
+ClientPlayNetworking.registerReceiver(ResourceLocation, ClientPlayNetworking$PlayChannelHandler) -> shims/ClientChannels.receiveNow(ResourceLocation, shims/ClientHandler)
+ClientPlayNetworking.registerReceiver(networking/v1/PacketType, ClientPlayNetworking$PlayPacketHandler) -> shims/ClientChannels.receiveNow(shims/PacketType, shims/ClientPacketHandler)
+ClientPlayNetworking.send(ResourceLocation, FriendlyByteBuf) -> shims/ClientChannels.send(ResourceLocation, FriendlyByteBuf)
+ClientPlayNetworking.send(FabricPacket) -> shims/ClientChannels.send(shims/FabricPacket)
+ClientPlayNetworking.canSend(networking/v1/PacketType) -> shims/ClientChannels.canSend(shims/PacketType)
+ClientPlayNetworking.createC2SPacket(ResourceLocation, FriendlyByteBuf) -> shims/ClientChannels.packet
+
 # ---------------------------------------------------------------- Forge and NeoForge
 guard net/neoforged/bus/api/IEventBus.register(Object)
 guard net/neoforged/bus/api/IEventBus.addListener
@@ -356,3 +384,20 @@ class net/neoforged/neoforge/common/ToolAction -> net/neoforged/neoforge/common/
 class net/neoforged/neoforge/common/ToolActions -> net/neoforged/neoforge/common/ItemAbilities
 class net/neoforged/neoforge/event/level/BlockEvent$BreakEvent -> net/neoforged/neoforge/event/level/block/BreakBlockEvent
 FMLEnvironment.dist -> FMLEnvironment.getDist()
+
+# Forge's messages, on NeoForge's payloads
+class SimpleChannel -> shims/SimpleChannel
+class SimpleChannel$MessageBuilder -> shims/SimpleChannel$MessageBuilder
+class NetworkRegistry$ChannelBuilder -> shims/ChannelBuilder
+class NetworkEvent$Context -> shims/NetworkContext
+class NetworkDirection -> shims/NetworkDirection
+class net/minecraftforge/network/PacketDistributor -> shims/PacketTargets
+class PacketDistributor$PacketTarget -> shims/PacketTarget
+class PacketDistributor$TargetPoint -> shims/TargetPoint
+NetworkRegistry.newSimpleChannel(ResourceLocation, Supplier, Predicate, Predicate) -> shims/ChannelBuilder.newSimpleChannel
+NetworkRegistry.acceptMissingOr(String) -> shims/ChannelBuilder.acceptMissingOr(String)
+NetworkRegistry.acceptMissingOr(Predicate) -> shims/ChannelBuilder.acceptMissingOr(Predicate)
+NetworkHooks.openScreen(ServerPlayer, MenuProvider) -> Player.openMenu(MenuProvider)
+NetworkHooks.openScreen(ServerPlayer, MenuProvider, BlockPos) -> shims/Menus.open(ServerPlayer, MenuProvider, BlockPos)
+NetworkHooks.openScreen(ServerPlayer, MenuProvider, Consumer) -> shims/Menus.open(ServerPlayer, MenuProvider, Consumer)
+NetworkHooks.getEntitySpawningPacket(Entity) -> new ClientboundAddEntityPacket(Entity, ServerEntity)

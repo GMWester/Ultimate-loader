@@ -137,8 +137,8 @@ public final class Rules {
             int comment = line.indexOf('#');
             String rule = (comment < 0 ? line : line.substring(0, comment)).trim();
             if (rule.isEmpty()) continue;
-            Side before = new Side(oldShort, old, toOld);
-            Side after = new Side(newShort, now, toNew);
+            Side before = new Side(oldShort, old, toOld, null);
+            Side after = new Side(newShort, now, toNew, rules.shims);
             if (rule.startsWith("guard ")) {
                 for (Use use : resolve(rule.substring(6).trim(), before, number)) rules.guarded.add(use.owner + "." + use.name + use.desc);
                 continue;
@@ -200,10 +200,18 @@ public final class Rules {
         final GameIndex index;
         final NameMap names;
 
-        Side(Map<String, List<String>> byShortName, GameIndex index, NameMap names) {
+        /** For helpers, which may have been written with another name of the same class. */
+        final Shims.On shims;
+
+        Side(Map<String, List<String>> byShortName, GameIndex index, NameMap names, Shims.On shims) {
             this.byShortName = byShortName;
             this.index = index;
             this.names = names;
+            this.shims = shims;
+        }
+
+        String desc(MemberInfo member) {
+            return shims != null && member.owner.name.startsWith(Shims.PLACE) ? shims.realDesc(member.desc) : member.desc;
         }
     }
 
@@ -225,6 +233,10 @@ public final class Rules {
             if (found != null && isGame(found) && !isGame(full)) continue;
             several = found == null || !isGame(found) && isGame(full) ? 1 : several + 1;
             found = full;
+        }
+        if (several == 0 && Shims.ALIASES.containsKey(name)) {
+            List<String> renamed = byShortName.getOrDefault(Shims.ALIASES.get(name), Collections.<String>emptyList());
+            return renamed.size() == 1 ? renamed.get(0) : null;
         }
         return several == 1 ? found : null;
     }
@@ -373,8 +385,9 @@ public final class Rules {
         if (m.group(2) != null && types == null) return found;
         for (ClassInfo above : makes ? Collections.singletonList(info) : side.index.lineage(owner)) {
             for (MemberInfo method : above.methodsNamed(name)) {
-                if (types != null && !types.equals(descriptors(method.desc))) continue;
-                Target there = side.names.method(above.name, name, method.desc);
+                String desc = side.desc(method);
+                if (types != null && !types.equals(descriptors(desc))) continue;
+                Target there = side.names.method(above.name, name, desc);
                 if (there != null) found.add(new Use(makes ? Use.Kind.NEW : Use.Kind.METHOD, method, there.owner, there.name, there.desc));
             }
             if (!found.isEmpty()) break;
