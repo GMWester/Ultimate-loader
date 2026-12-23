@@ -48,6 +48,25 @@ public final class ClassRewriter extends Remapper {
     private static final Target GONE = new Target("", "", "");
     private static final String OBJECT = "java/lang/Object";
     private static final int NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS = V1_7;
+    private static final String OBJECTS = "[Ljava/lang/Object;";
+    /** The game's call, as MixinExtras gives it to a mod that wraps it. */
+    private static final String OPERATION = "com/llamalad7/mixinextras/injector/wrapoperation/Operation";
+    private static final String MAKE = "(" + OBJECTS + "L" + OPERATION + ";" + OBJECTS + ")Ljava/lang/Object;";
+    private static final java.util.regex.Pattern CALL = java.util.regex.Pattern.compile("L([^;]+);([^(:]+)(\\(.*\\).+)");
+
+    /** The kinds of changes to the game, by what is right when one fails. */
+    private enum Change {
+        /** Do nothing. */
+        NOTHING,
+        /** Keep the value the game had. */
+        VALUE,
+        /** Go on as if the mod had no objection. */
+        CONDITION,
+        /** Make the call the mod was given, unless it was made already. */
+        WRAPPER,
+        /** Make the call the mod stands in for. */
+        REPLACEMENT
+    }
 
     private final String modId;
     private final String home;
@@ -448,10 +467,11 @@ public final class ClassRewriter extends Remapper {
             super.visitEnd();
             for (MethodNode method : node.methods) findLater(method);
             for (MethodNode method : new ArrayList<>(node.methods)) {
-                boolean handler = isHandler(method);
+                Change handler = change(method);
                 // What Java adds to connect two shapes of a method only calls the real one, and Mixin wants to recognise it.
-                boolean connects = (method.access & ACC_BRIDGE) != 0;
-                if (handler || !connects && entered.contains(method.name + method.desc)) guard(method, handler);
+                // And what makes the game's call for a mod has to let the game's errors through.
+                boolean connects = (method.access & ACC_BRIDGE) != 0 || node.interfaces.contains(OPERATION);
+                if (handler != null || !connects && entered.contains(method.name + method.desc)) guard(method, handler);
             }
             dropHandlers();
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
@@ -568,24 +588,90 @@ public final class ClassRewriter extends Remapper {
             return false;
         }
 
-        /** Whether Mixin puts this method into the game. Only those where doing nothing, or passing a value on, is an answer. */
-        private boolean isHandler(MethodNode method) {
+        /** How Mixin puts this method into the game. Null when it does not, or when there is no way to go on without it. */
+        private Change change(MethodNode method) {
+            Type[] takes = arguments(method.desc);
+            Type result = Type.getReturnType(method.desc);
             for (List<AnnotationNode> annotations : java.util.Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
                 if (annotations == null) continue;
                 for (AnnotationNode annotation : annotations) {
-                    if (annotation.desc.endsWith("/injection/Inject;")) return true;
-                    Type[] takes = arguments(method.desc);
-                    if (annotation.desc.matches(".*/(?:ModifyArg|ModifyVariable|ModifyConstant|ModifyExpressionValue|ModifyReturnValue);")
-                            && takes.length > 0 && takes[0].equals(Type.getReturnType(method.desc))) {
-                        return true;
+                    switch (annotation.desc.substring(annotation.desc.lastIndexOf('/') + 1)) {
+                        case "Inject;":
+                        case "ModifyArgs;":
+                            return Change.NOTHING;
+                        case "ModifyArg;":
+                        case "ModifyVariable;":
+                        case "ModifyConstant;":
+                        case "ModifyExpressionValue;":
+                        case "ModifyReturnValue;":
+                        case "ModifyReceiver;":
+                            if (takes.length > 0 && takes[0].equals(result)) return Change.VALUE;
+                            break;
+                        case "WrapWithCondition;":
+                            if (result.getSort() == Type.BOOLEAN) return Change.CONDITION;
+                            break;
+                        case "WrapOperation;":
+                        case "WrapMethod;":
+                            if (operation(takes) >= 0 && (node.version & 0xFFFF) >= V1_8) return Change.WRAPPER;
+                            break;
+                        case "Redirect;":
+                            if (replacedCall(annotation, method) != null) return Change.REPLACEMENT;
+                            break;
+                        default:
                     }
                 }
             }
-            return false;
+            return null;
+        }
+
+        private int operation(Type[] takes) {
+            for (int i = 0; i < takes.length; i++) {
+                if (takes[i].getInternalName().equals(OPERATION)) return i;
+            }
+            return -1;
+        }
+
+        /** The call a redirect stands in for. Null when it is not certain which it is, or when making it could lead back here. */
+        private MethodInsnNode replacedCall(AnnotationNode redirect, MethodNode handler) {
+            Object at = MixinRewriter.value(redirect, "at");
+            if (at instanceof List) at = ((List<?>) at).size() == 1 ? ((List<?>) at).get(0) : null;
+            if (at == null || !"INVOKE".equals(MixinRewriter.value((AnnotationNode) at, "value"))) return null;
+            java.util.regex.Matcher target = CALL.matcher(String.valueOf(MixinRewriter.value((AnnotationNode) at, "target")));
+            ClassInfo owner = target.matches() ? wide.get(target.group(1)) : null;
+            MemberInfo called = owner == null ? null : wide.method(owner.name, target.group(2), target.group(3));
+            if (called == null || called.isPrivate() || called.name.startsWith("<")) return null;
+            boolean isStatic = (called.access & ACC_STATIC) != 0;
+            Type[] takes = arguments(handler.desc);
+            Type[] needs = arguments(isStatic ? called.desc : "(L" + owner.name + ";" + called.desc.substring(1));
+            if (needs.length > takes.length || !Type.getReturnType(handler.desc).equals(Type.getReturnType(called.desc))) return null;
+            for (int i = 0; i < needs.length; i++) {
+                if (!needs[i].equals(takes[i])) return null;
+            }
+            for (String changed : mixinTargets()) {
+                if (!isStatic && wide.isKind(changed, owner.name)) return null; // it may be the call to what is above
+            }
+            return new MethodInsnNode(isStatic ? INVOKESTATIC : owner.isInterface() ? INVOKEINTERFACE : INVOKEVIRTUAL, owner.name, called.name, called.desc, owner.isInterface());
+        }
+
+        private List<String> mixinTargets() {
+            List<String> targets = new ArrayList<>();
+            for (List<AnnotationNode> annotations : java.util.Arrays.asList(node.visibleAnnotations, node.invisibleAnnotations)) {
+                if (annotations == null) continue;
+                for (AnnotationNode annotation : annotations) {
+                    if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")) continue;
+                    for (String key : new String[] {"value", "targets"}) {
+                        Object value = MixinRewriter.value(annotation, key);
+                        for (Object target : value instanceof List ? (List<?>) value : Collections.emptyList()) {
+                            targets.add(target instanceof Type ? ((Type) target).getInternalName() : target.toString().replace('.', '/'));
+                        }
+                    }
+                }
+            }
+            return targets;
         }
 
         /** Moves a method's body aside and puts a call to it in its place that survives a failure. */
-        private void guard(MethodNode method, boolean handler) {
+        private void guard(MethodNode method, Change handler) {
             if ((method.access & (ACC_ABSTRACT | ACC_NATIVE)) != 0) return;
             boolean isStatic = (method.access & ACC_STATIC) != 0;
             Type result = Type.getReturnType(method.desc);
@@ -604,34 +690,137 @@ public final class ClassRewriter extends Remapper {
             method.access = ACC_PRIVATE | ACC_SYNTHETIC | method.access & ACC_STATIC;
             front.visitCode();
             String where = name.replace('/', '.') + "." + front.name;
+            int first = isStatic ? 0 : 1;
+            int operation = handler == Change.WRAPPER ? operation(takes) : -1;
+            // Everything a wrapper's front needs: the arguments, and what became of the game's call.
+            Type[] locals = takes;
+            int done = first;
+            for (Type type : takes) done += type.getSize();
+            int became = done;
+            if (operation >= 0) {
+                locals = java.util.Arrays.copyOf(takes, takes.length + 1);
+                locals[takes.length] = Type.getType(OBJECTS);
+                front.visitInsn(ICONST_3);
+                front.visitTypeInsn(ANEWARRAY, "java/lang/Object");
+                front.visitVarInsn(ASTORE, became);
+            }
+            MethodInsnNode replaced = handler == Change.REPLACEMENT ? replacedCall(redirect(front), front) : null;
             Runnable otherwise = () -> {
-                MemberInfo parent = isStatic || itf || handler ? null : wide.method(newSuper, front.name, front.desc);
+                MemberInfo parent = isStatic || itf || handler != null ? null : wide.method(newSuper, front.name, front.desc);
                 if (parent != null && !parent.isAbstract() && !parent.isPrivate() && !parent.owner.isInterface()) {
                     pass(front, false, takes);
                     front.visitMethodInsn(INVOKESPECIAL, newSuper, front.name, front.desc, false);
-                } else if (handler && result.getSort() != Type.VOID) {
-                    front.visitVarInsn(takes[0].getOpcode(ILOAD), isStatic ? 0 : 1);
+                } else if (handler == Change.VALUE) {
+                    front.visitVarInsn(takes[0].getOpcode(ILOAD), first);
+                } else if (handler == Change.CONDITION) {
+                    front.visitInsn(ICONST_1);
+                } else if (handler == Change.WRAPPER) {
+                    front.visitVarInsn(ALOAD, became);
+                    front.visitVarInsn(ALOAD, local(takes, operation, first));
+                    Shapes.pack(front, java.util.Arrays.copyOf(takes, operation), first);
+                    front.visitMethodInsn(INVOKESTATIC, name, stillMake(), MAKE, itf);
+                    if (result.getSort() == Type.VOID) front.visitInsn(POP);
+                    else Shapes.unpack(front, result);
+                } else if (replaced != null) {
+                    boolean onNothing = replaced.getOpcode() == INVOKESTATIC;
+                    Type[] needs = arguments(onNothing ? replaced.desc : "(L" + replaced.owner + ";" + replaced.desc.substring(1));
+                    for (int i = 0; i < needs.length; i++) front.visitVarInsn(needs[i].getOpcode(ILOAD), local(takes, i, first));
+                    front.visitMethodInsn(replaced.getOpcode(), replaced.owner, replaced.name, replaced.desc, replaced.itf);
                 } else {
                     Shapes.empty(front, result);
                 }
                 front.visitInsn(result.getOpcode(IRETURN));
             };
-            if (handler) {
+            if (handler != null) {
                 Label on = new Label();
                 front.visitLdcInsn(where);
                 front.visitMethodInsn(INVOKESTATIC, helper, "isOff", "(Ljava/lang/String;)Z", false);
                 front.visitJumpInsn(IFEQ, on);
                 otherwise.run();
                 front.visitLabel(on);
-                if ((node.version & 0xFFFF) >= V1_6) front.visitFrame(F_SAME, 0, null, 0, null);
+                if ((node.version & 0xFFFF) >= V1_6) {
+                    if (operation < 0) front.visitFrame(F_SAME, 0, null, 0, null);
+                    else front.visitFrame(F_APPEND, 1, new Object[] {OBJECTS}, 0, null);
+                }
             }
-            safely(front, node.version, isStatic ? null : name, takes, where, handler, () -> {
-                pass(front, isStatic, takes);
+            Runnable check = operation < 0 ? null : () -> {
+                front.visitInsn(DUP);
+                front.visitVarInsn(ALOAD, became);
+                front.visitMethodInsn(INVOKESTATIC, helper, "notOurs", "(Ljava/lang/Throwable;" + OBJECTS + ")V", false);
+            };
+            safely(front, node.version, isStatic ? null : name, locals, where, handler != null, check, () -> {
+                if (!isStatic) front.visitVarInsn(ALOAD, 0);
+                for (int i = 0; i < takes.length; i++) {
+                    if (i == operation) front.visitVarInsn(ALOAD, became);
+                    front.visitVarInsn(takes[i].getOpcode(ILOAD), local(takes, i, first));
+                    if (i == operation) watched(front);
+                }
                 front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, name, method.name, method.desc, itf);
                 front.visitInsn(result.getOpcode(IRETURN));
             }, otherwise);
             front.visitMaxs(0, 0);
             node.methods.add(front);
+        }
+
+        private AnnotationNode redirect(MethodNode method) {
+            for (List<AnnotationNode> annotations : java.util.Arrays.asList(method.visibleAnnotations, method.invisibleAnnotations)) {
+                if (annotations == null) continue;
+                for (AnnotationNode annotation : annotations) {
+                    if (annotation.desc.endsWith("/Redirect;")) return annotation;
+                }
+            }
+            throw new IllegalStateException(method.name);
+        }
+
+        private int local(Type[] takes, int index, int first) {
+            for (int i = 0; i < index; i++) first += takes[i].getSize();
+            return first;
+        }
+
+        /** Turns the array and the game's call on the stack into the same call, which writes down what becomes of it. */
+        private void watched(MethodVisitor mv) {
+            String call = addWhole("the game's call", MAKE, on -> {
+                Label start = new Label();
+                Label end = new Label();
+                on.visitTryCatchBlock(start, end, end, "java/lang/Throwable");
+                on.visitLabel(start);
+                on.visitVarInsn(ALOAD, 0);
+                on.visitVarInsn(ALOAD, 1);
+                on.visitVarInsn(ALOAD, 2);
+                on.visitMethodInsn(INVOKEINTERFACE, OPERATION, "call", "(" + OBJECTS + ")Ljava/lang/Object;", true);
+                on.visitMethodInsn(INVOKESTATIC, helper, "made", "(" + OBJECTS + "Ljava/lang/Object;)Ljava/lang/Object;", false);
+                on.visitInsn(ARETURN);
+                on.visitLabel(end);
+                on.visitFrame(F_FULL, 3, new Object[] {OBJECTS, OPERATION, OBJECTS}, 1, new Object[] {"java/lang/Throwable"});
+                on.visitVarInsn(ALOAD, 0);
+                on.visitMethodInsn(INVOKESTATIC, helper, "notMade", "(Ljava/lang/Throwable;" + OBJECTS + ")Ljava/lang/RuntimeException;", false);
+                on.visitInsn(ATHROW);
+            });
+            Type shape = Type.getMethodType("(" + OBJECTS + ")Ljava/lang/Object;");
+            mv.visitInvokeDynamicInsn("call", "(" + OBJECTS + "L" + OPERATION + ";)L" + OPERATION + ";",
+                    new Handle(H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
+                            + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", false),
+                    shape, new Handle(H_INVOKESTATIC, name, call, MAKE, itf), shape);
+        }
+
+        /** A method that makes the game's call, or gives what it gave when it was made already. */
+        private String stillMake() {
+            return addWhole("the game's call after all", MAKE, on -> {
+                Label not = new Label();
+                on.visitVarInsn(ALOAD, 0);
+                on.visitMethodInsn(INVOKESTATIC, helper, "wasMade", "(" + OBJECTS + ")Z", false);
+                on.visitJumpInsn(IFEQ, not);
+                on.visitVarInsn(ALOAD, 0);
+                on.visitInsn(ICONST_0);
+                on.visitInsn(AALOAD);
+                on.visitInsn(ARETURN);
+                on.visitLabel(not);
+                on.visitFrame(F_SAME, 0, null, 0, null);
+                on.visitVarInsn(ALOAD, 1);
+                on.visitVarInsn(ALOAD, 2);
+                on.visitMethodInsn(INVOKEINTERFACE, OPERATION, "call", "(" + OBJECTS + ")Ljava/lang/Object;", true);
+                on.visitInsn(ARETURN);
+            });
         }
 
         private void pass(MethodVisitor mv, boolean isStatic, Type[] takes) {
@@ -650,25 +839,32 @@ public final class ClassRewriter extends Remapper {
 
         /** @param risk what is being tried, when it may well fail and should then do nothing, or null */
         private String add(String key, String desc, String risk, java.util.function.Consumer<MethodVisitor> body) {
+            Type result = Type.getReturnType(desc);
+            return addWhole(key, desc, mv -> {
+                Runnable attempt = () -> {
+                    body.accept(mv);
+                    mv.visitInsn(result.getOpcode(IRETURN));
+                };
+                if (risk == null) {
+                    attempt.run();
+                    return;
+                }
+                safely(mv, node.version, null, arguments(desc), risk, false, null, attempt, () -> {
+                    Shapes.empty(mv, result);
+                    mv.visitInsn(result.getOpcode(IRETURN));
+                });
+            });
+        }
+
+        /** The same for a body that returns by itself. */
+        private String addWhole(String key, String desc, java.util.function.Consumer<MethodVisitor> body) {
             String known = added.get(key);
             if (known != null) return known;
             String method = Unique.prefix(modId, name) + added.size();
             added.put(key, method);
             MethodVisitor mv = cv.visitMethod(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, method, desc, null, null);
-            Type result = Type.getReturnType(desc);
             mv.visitCode();
-            if (risk == null) {
-                body.accept(mv);
-                mv.visitInsn(result.getOpcode(IRETURN));
-            } else {
-                safely(mv, node.version, null, arguments(desc), risk, false, () -> {
-                    body.accept(mv);
-                    mv.visitInsn(result.getOpcode(IRETURN));
-                }, () -> {
-                    Shapes.empty(mv, result);
-                    mv.visitInsn(result.getOpcode(IRETURN));
-                });
-            }
+            body.accept(mv);
             mv.visitMaxs(0, 0);
             mv.visitEnd();
             return method;
@@ -1186,7 +1382,8 @@ public final class ClassRewriter extends Remapper {
 
     /** Writes code so that a failure in it is noted and followed by something else. Both parts have to return. */
 
-    private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, boolean handler, Runnable attempt, Runnable otherwise) {
+    /** @param first what to do with the error before anything else, or null */
+    private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, boolean handler, Runnable first, Runnable attempt, Runnable otherwise) {
         Label start = new Label();
         Label end = new Label();
         mv.visitTryCatchBlock(start, end, end, "java/lang/Throwable");
@@ -1199,6 +1396,7 @@ public final class ClassRewriter extends Remapper {
             for (Type type : locals) types.add(Shapes.frameType(type));
             mv.visitFrame(F_FULL, types.size(), types.toArray(), 1, new Object[] {"java/lang/Throwable"});
         }
+        if (first != null) first.run();
         mv.visitLdcInsn(modId);
         mv.visitLdcInsn(what);
         mv.visitMethodInsn(INVOKESTATIC, helper, handler ? "handlerFailed" : "failed", "(Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V", false);

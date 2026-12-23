@@ -55,11 +55,13 @@ class CallHandlersTest extends MixinBench {
     }
 
     private final List<Object> original = new ArrayList<>();
+    private RuntimeException originalFails;
 
     private Object make(ClassLoader loader, Class<?> type) throws Exception {
         if (!type.isInterface()) return type.getDeclaredConstructor().newInstance();
         return Proxy.newProxyInstance(loader, new Class<?>[] {type}, (proxy, method, arguments) -> {
             original.addAll(Arrays.asList((Object[]) arguments[0]));
+            if (originalFails != null) throw originalFails;
             return 40;
         });
     }
@@ -158,5 +160,41 @@ class CallHandlersTest extends MixinBench {
         Object c = loader.loadClass("g.Entry").getConstructors()[0].newInstance("c", 1);
         Object self = loader.loadClass("mod.mixin.A").getDeclaredConstructor().newInstance();
         assertEquals("[a1, c1, b2]", self.getClass().getMethod("all", List.class).invoke(self, Arrays.asList(a, c)).toString());
+    }
+
+    @Test
+    void whenAHandlerFailsTheGameMakesItsCallAnywayButOnlyOnce() throws Exception {
+        String takes = "(g.Painter p, float part, long time, boolean all, Operation<Integer> original)";
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A {"
+                + " @WrapOperation(method = \"run\", " + DRAW + ") public int early" + takes + " { return ((Object) null).hashCode(); }"
+                + " @WrapOperation(method = \"run\", " + DRAW + ") public int late" + takes + " { Object n = original.call(p, part, time, all); return ((String) n).length(); }"
+                + " @WrapOperation(method = \"run\", " + DRAW + ") public int fine" + takes + " { return 1 + original.call(p, part, time, all); }"
+                + " @WrapWithCondition(method = \"run\", " + DRAW + ") public boolean maybe(g.Painter p, float part, long time, boolean all) { throw new IllegalStateException(); }"
+                + " @ModifyReceiver(method = \"run\", " + DRAW + ") public g.Painter other(g.Painter p, float part, long time, boolean all) { throw new IllegalStateException(); }"
+                + " @Redirect(method = \"run\", " + DRAW + ") public int instead(g.Painter p, float part, long time, boolean all) { throw new IllegalStateException(); } }");
+        assertEquals(40, run("early", Object.class, Object.class, true, Object.class));
+        assertEquals(3, original.size());
+        original.clear();
+        assertEquals(40, run("late", Object.class, Object.class, true, Object.class));
+        assertEquals(3, original.size(), "made once, by the handler itself");
+        assertEquals(41, run("fine", Object.class, Object.class, true, Object.class));
+        assertEquals(true, run("maybe", Object.class, Object.class, true));
+        assertEquals("g.Painter", run("other", Object.class, Object.class, true).getClass().getName());
+        assertEquals(2, run("instead", Object.class, Object.class, true)); // Painter.draw says so when all is true
+        // What the game's own call throws is for the game to see.
+        original.clear();
+        originalFails = new IllegalArgumentException("the game's");
+        for (String name : new String[] {"early", "late", "fine"}) {
+            assertSame(originalFails, assertThrows(AssertionError.class, () -> run(name, Object.class, Object.class, true, Object.class)).getCause());
+        }
+        assertEquals(9, original.size());
+    }
+
+    @Test
+    void aRedirectedCallThatMayLeadBackIsNotMadeAgain() throws Exception {
+        oldGame = new String[] {"package g; public class Base { public int size() { return 1; } }", "package g; public class Big extends Base { public int size() { return super.size() + 1; } }"};
+        newGame = oldGame;
+        translate(null, IMPORTS + "@Mixin(g.Big.class) public class A { @Redirect(method = \"size\", at = @At(value = \"INVOKE\", target = \"Lg/Base;size()I\")) public int mine(g.Base b) { throw new IllegalStateException(); } }");
+        assertThrows(AssertionError.class, () -> run("mine", Object.class)); // it was super.size(), and b.size() would never end
     }
 }

@@ -53,6 +53,30 @@ public final class Gone {
         System.out.println("[Ultimate Loader] " + mod + " keeps failing in " + where + ", so that part is switched off.");
     }
 
+    // A mod may wrap a call the game wants to make. These note down what became of that call, so that it is
+    // neither forgotten nor made twice when the mod's part fails.
+
+    public static Object made(Object[] done, Object result) {
+        done[0] = result;
+        done[1] = done;
+        return result;
+    }
+
+    public static RuntimeException notMade(Throwable error, Object[] done) {
+        done[2] = error;
+        Gone.<RuntimeException>passOn(error);
+        return null;
+    }
+
+    public static boolean wasMade(Object[] done) {
+        return done[1] != null;
+    }
+
+    /** What the game's own call has thrown is meant for the game. */
+    public static void notOurs(Throwable error, Object[] done) {
+        if (done[2] == error) Gone.<RuntimeException>passOn(error);
+    }
+
     public static boolean isOff(String where) {
         return anyOff && FAILURES.getOrDefault(where, 0) >= MOST_FAILURES;
     }

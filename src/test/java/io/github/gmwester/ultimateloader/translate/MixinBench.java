@@ -40,6 +40,7 @@ abstract class MixinBench {
             "package org.spongepowered.asm.mixin.injection; public @interface Redirect { String[] method(); At at(); int require() default -1; }",
             "package org.spongepowered.asm.mixin.injection; public @interface ModifyArg { String[] method(); At at(); int index() default -1; }",
             "package com.llamalad7.mixinextras.injector; public @interface ModifyExpressionValue { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
+            "package com.llamalad7.mixinextras.injector; public @interface ModifyReceiver { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
             "package com.llamalad7.mixinextras.injector; public @interface WrapWithCondition { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
             "package com.llamalad7.mixinextras.injector.wrapoperation; public interface Operation<R> { R call(Object... args); }",
             "package com.llamalad7.mixinextras.injector.wrapoperation; public @interface WrapOperation { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
