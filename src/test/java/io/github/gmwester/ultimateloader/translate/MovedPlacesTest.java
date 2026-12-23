@@ -208,4 +208,20 @@ class MovedPlacesTest extends MixinBench {
                 + " @Inject(method = \"lambda$run$0\", at = @At(\"HEAD\")) private void first(CallbackInfo ci) { } }");
         assertEquals("[lambda$start$1()V]", value(annotation(method(node("mod/mixin/A"), "first"), "Inject"), "method").toString());
     }
+
+    @Test
+    void theOnlyLambdaOfItsShapeIsTheRightOne() {
+        oldGame = new String[] {"package net.minecraft; public class Screen { public void press() {} }",
+                "package net.minecraft; public class Keys { public void a() {} public void run(Screen s) { Runnable x = () -> s.press(); Runnable y = () -> a(); }"
+                        + " public static void two(Screen s, int[] n) { Runnable x = () -> { s.press(); n[0]++; }; } }"};
+        newGame = new String[] {"package net.minecraft; public class Screen { public void press() {} public static void hook(Screen s) {} }",
+                "package net.minecraft; public class Keys { public void a() {} public void type(Screen s) { Runnable n = () -> a(); Runnable x = () -> Screen.hook(s); Runnable y = () -> a(); }"
+                        + " public static void two(Screen s, int[] n) { Runnable x = () -> { n[0]++; Screen.hook(s); }; } }"};
+        translate(null, IMPORTS + "@Mixin(net.minecraft.Keys.class) public class A {"
+                + " @Inject(method = \"lambda$run$0(Lnet/minecraft/Screen;)V\", at = @At(value = \"INVOKE\", target = \"Lnet/minecraft/Screen;press()V\")) private static void before(CallbackInfo ci) { }"
+                + " @Inject(method = \"lambda$two$2\", at = @At(\"HEAD\")) private static void order(Screen s, int[] n, CallbackInfo ci) { } }".replace("Screen s, int", "net.minecraft.Screen s, int"));
+        assertEquals("([ILnet/minecraft/Screen;Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V", method(node("mod/mixin/A"), "order").desc);
+        assertEquals("[lambda$type$1(Lnet/minecraft/Screen;)V]", value(annotation(method(node("mod/mixin/A"), "before"), "Inject"), "method").toString());
+        assertEquals("Lnet/minecraft/Screen;hook(Lnet/minecraft/Screen;)V", value(at("before", "Inject"), "target"));
+    }
 }

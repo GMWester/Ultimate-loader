@@ -35,7 +35,7 @@ final class Shapes {
         return rules.conversion(from.getInternalName(), isPrimitive(to) ? to.getClassName() : to.getInternalName());
     }
 
-    /** For each argument that is needed, which of those at hand supplies it, or -1. Their order is kept. */
+    /** For each argument that is needed, which of those at hand supplies it, or -1. Their order is kept, unless there is just one that can be meant. */
     int[] match(Type[] have, Type[] need) {
         int[][] best = new int[have.length + 1][need.length + 1];
         for (int h = have.length - 1; h >= 0; h--) {
@@ -54,7 +54,26 @@ final class Shapes {
             else if (best[h][n] == best[h + 1][n]) h++;
             else n++;
         }
+        for (int i = 0; i < need.length; i++) {
+            if (from[i] < 0 && !isPrimitive(need[i])) from[i] = onlyOther(have, need, from, i);
+        }
         return from;
+    }
+
+    /** Something of just that type that nothing else is supplied with, if there is exactly one. Its place may have changed. */
+    private static int onlyOther(Type[] have, Type[] need, int[] from, int wanted) {
+        int found = -1;
+        for (int i = 0; i < need.length; i++) {
+            if (i != wanted && from[i] < 0 && need[i].equals(need[wanted])) return -1;
+        }
+        for (int h = 0; h < have.length; h++) {
+            boolean used = false;
+            for (int one : from) used |= one == h;
+            if (used || !have[h].equals(need[wanted])) continue;
+            if (found >= 0) return -1;
+            found = h;
+        }
+        return found;
     }
 
     /** 0 when one cannot stand in for the other. */

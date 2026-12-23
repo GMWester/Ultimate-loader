@@ -1291,22 +1291,18 @@ final class MixinRewriter {
         MethodNode before = named || !target.methods.containsKey(name + desc) ? oldCode(old) : null;
         if (!named && (before == null || (before.access & ACC_SYNTHETIC) == 0)) return null;
         String stem = named ? name.substring(0, name.lastIndexOf('$') + 1) : "lambda$";
-        List<MemberInfo> alike = new ArrayList<>();
-        for (MemberInfo method : target.methods.values()) {
-            if (method.name.startsWith(stem) && LAMBDA.matcher(method.name).matches() && method.desc.equals(desc)) alike.add(method);
-        }
+        List<MemberInfo> alike = lambdas(target, stem, desc, false);
         if (named && alike.size() == 1) return alike.get(0);
-        if (named && alike.isEmpty()) {
-            // The method around it may have another name as well.
-            for (MemberInfo method : target.methods.values()) {
-                if (LAMBDA.matcher(method.name).matches() && method.desc.equals(desc)) alike.add(method);
-            }
-            named = false;
-        }
+        // The method around it may have another name as well, and the order in which it uses things decides that of its arguments.
+        if (alike.isEmpty()) alike = lambdas(target, stem, desc, true);
+        if (alike.isEmpty()) alike = lambdas(target, "lambda$", desc, false);
+        if (alike.isEmpty()) alike = lambdas(target, "lambda$", desc, true);
+        // The only one that takes and gives such things of the game is the right one, whatever it does now.
+        if (alike.size() == 1 && desc.contains("Lnet/minecraft/")) return alike.get(0);
         if (before == null) return null;
         List<Places.Step> steps = Places.steps(before, names);
         MemberInfo best = null;
-        double most = named ? -1 : 0.4; // without a name to go by, it has to look the part
+        double most = named && alike.size() > 0 && alike.get(0).name.startsWith(stem) ? -1 : 0.4; // without a name to go by, it has to look the part
         for (MemberInfo method : alike) {
             MethodNode code = code(method);
             if (code == null) continue;
@@ -1316,6 +1312,20 @@ final class MixinRewriter {
             best = method;
         }
         return best;
+    }
+
+    private static List<MemberInfo> lambdas(ClassInfo target, String stem, String desc, boolean anyOrder) {
+        List<MemberInfo> all = new ArrayList<>();
+        for (MemberInfo method : target.methods.values()) {
+            if (!method.name.startsWith(stem) || !LAMBDA.matcher(method.name).matches()) continue;
+            if (anyOrder ? sorted(method.desc).equals(sorted(desc)) : method.desc.equals(desc)) all.add(method);
+        }
+        return all;
+    }
+
+    private static String sorted(String desc) {
+        String[] takes = Arrays.stream(Type.getArgumentTypes(desc)).map(Type::getDescriptor).sorted().toArray(String[]::new);
+        return Arrays.toString(takes) + Type.getReturnType(desc);
     }
 
     /** A loader may give a method more to take, and leave one of the old shape that only calls it. What a mod is after is in the larger one then. */
