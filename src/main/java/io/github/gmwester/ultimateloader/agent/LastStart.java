@@ -1,6 +1,7 @@
 package io.github.gmwester.ultimateloader.agent;
 
 import io.github.gmwester.ultimateloader.game.JarSet;
+import io.github.gmwester.ultimateloader.host.Host;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
 import io.github.gmwester.ultimateloader.plan.Decision;
 import io.github.gmwester.ultimateloader.plan.Route;
@@ -70,6 +71,18 @@ final class LastStart {
             }
         } catch (IOException | RuntimeException e) {
             out.clear(); // nothing is left out, or the player has thrown the list away
+        }
+    }
+
+    static LastStart of(Host host) {
+        return new LastStart(host.gameDir.toAbsolutePath(), host.game + " " + host.loader + " " + Translations.build().replaceAll("(?<=^.{8}).+", ""));
+    }
+
+    /** Takes the mods on the list out of a plan. */
+    void leaveOut(List<Decision> decisions) {
+        for (int i = 0; i < decisions.size(); i++) {
+            String why = decisions.get(i).route() == Route.TRANSLATE ? leftOut(decisions.get(i)) : null;
+            if (why != null) decisions.set(i, decisions.get(i).skippedBecause(why));
         }
     }
 

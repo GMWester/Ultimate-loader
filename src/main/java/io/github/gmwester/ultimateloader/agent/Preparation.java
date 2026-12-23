@@ -94,12 +94,9 @@ public final class Preparation {
             if (helper != null) asIs.add(ModReader.read(helper));
             translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
         } while (lookAgain(decisions, translations::realVersion));
-        LastStart last = new LastStart(host.gameDir.toAbsolutePath(), host.game + " " + host.loader + " " + Translations.build().replaceAll("(?<=^.{8}).+", ""));
+        LastStart last = LastStart.of(host);
         last.learn(decisions);
-        for (int i = 0; i < decisions.size(); i++) {
-            String why = decisions.get(i).route() == Route.TRANSLATE ? last.leftOut(decisions.get(i)) : null;
-            if (why != null) decisions.set(i, decisions.get(i).skippedBecause(why));
-        }
+        last.leaveOut(decisions);
         List<Path> fabric = new ArrayList<>();
         if (host.loader.isForgeLike() && hasFabricMods(decisions)) bringFabric(translations, needsFabricApi(decisions), report, fabric, folder);
         List<Decision> foreign = new ArrayList<>();
@@ -299,7 +296,9 @@ public final class Preparation {
     public static Report forecast(Host host) throws IOException {
         Report report = new Report(Main.version(), host);
         report.setForecast();
-        for (Decision decision : Planner.plan(host, read(new ModsFolder(host)))) {
+        List<Decision> decisions = Planner.plan(host, read(new ModsFolder(host)));
+        LastStart.of(host).leaveOut(decisions);
+        for (Decision decision : decisions) {
             Status status = decision.route() == Route.NATIVE ? Status.NATIVE : decision.route() == Route.TRANSLATE ? Status.TRANSLATED : Status.SKIPPED;
             report.add(entry(decision, status, decision.reason().isEmpty() ? Collections.<String>emptyList()
                     : Collections.singletonList(decision.reason())));
