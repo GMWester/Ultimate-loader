@@ -3,6 +3,7 @@ package io.github.gmwester.ultimateloader.mod;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.gmwester.ultimateloader.Jars;
+import io.github.gmwester.ultimateloader.Sources;
 import io.github.gmwester.ultimateloader.version.McVersion;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -94,6 +95,17 @@ class ModReaderTest {
     @Test
     void neoforgeBeforeItHadItsOwnFile() {
         assertEquals(Loader.NEOFORGE, only("META-INF/mods.toml", toml("neoforge", "[1.20.4]")).loader);
+    }
+
+    @Test
+    void aDescriptionForForgeAloneIsNoForgeMod() {
+        // Some authors leave one in their Fabric file, without any code for Forge behind it.
+        String toml = "modLoader=\"javafml\"\nloaderVersion=\"\"\n[[mods]]\nmodId=\"a\"\n";
+        Path only = Jars.write(dir.resolve("only.jar"), "fabric.mod.json", "{\"id\":\"a\"}", "META-INF/mods.toml", toml, "a/A.class", Sources.compile("package a; class A { }").get("a/A"));
+        assertEquals("[Fabric mod a ]", ModReader.read(only).identities().toString());
+        byte[] marked = Sources.compile("package net.minecraftforge.fml.common; public @interface Mod { String value(); }", "package a; @net.minecraftforge.fml.common.Mod(\"a\") class A { }").get("a/A");
+        Path both = Jars.write(dir.resolve("both.jar"), "fabric.mod.json", "{\"id\":\"a\"}", "META-INF/mods.toml", toml, "a/A.class", marked);
+        assertEquals("[Fabric mod a , Forge mod a ]", ModReader.read(both).identities().toString());
     }
 
     @Test

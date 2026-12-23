@@ -29,4 +29,26 @@ final class AccessRules {
         }
         return open;
     }
+
+    /** Forge's and NeoForge's access transformers. */
+    static Set<String> transformer(String text, NameMap names) {
+        Set<String> open = new LinkedHashSet<>();
+        for (String line : text.split("\\R")) {
+            int comment = line.indexOf('#');
+            String[] p = (comment < 0 ? line : line.substring(0, comment)).trim().split("\\s+");
+            if (p.length < 2 || !p[0].matches("(?:public|protected|default|private)(?:[-+]f)?")) continue;
+            String owner = p[1].replace('.', '/');
+            if (p.length == 2) {
+                String there = names.cls(owner);
+                if (there != null) open.add(there);
+                continue;
+            }
+            int shape = p[2].indexOf('(');
+            // A star opens everything there is, which the code that uses it asks for one by one anyway.
+            if (p[2].startsWith("*")) continue;
+            Target there = shape < 0 ? names.field(owner, p[2], "I") : names.method(owner, p[2].substring(0, shape), p[2].substring(shape));
+            if (there != null) open.add(there.owner + "." + there.name + (shape < 0 ? "" : there.desc));
+        }
+        return open;
+    }
 }

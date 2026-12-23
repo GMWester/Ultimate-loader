@@ -105,4 +105,52 @@ class ModTranslatorTest {
         Collections.sort(open);
         assertEquals("[z/B$C, z/B.run2(Lz/B;)V]", open.toString());
     }
+
+    @Test
+    void aWholeForgeModForNeoforge() throws IOException {
+        Map<String, byte[]> before = Sources.compile("package g; public class World { public int time; }",
+                "package net.minecraftforge.fml.common; public @interface Mod { String value(); }", "package net.minecraftforge.common; public class MinecraftForge { public static String BUS = \"b\"; }");
+        Map<String, byte[]> after = Sources.compile("package g; public class World { private int time; }",
+                "package net.neoforged.fml.common; public @interface Mod { String value(); }", "package net.neoforged.neoforge.common; public class NeoForge { public static String BUS = \"b\"; }");
+        JarSet oldJar = new JarSet(Jars.write(dir.resolve("old.jar"), Sources.entries(before)));
+        JarSet newJar = new JarSet(Jars.write(dir.resolve("new.jar"), Sources.entries(after)));
+        byte[] inner = Jars.bytes("META-INF/mods.toml", "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"inner\"\nversion=\"1\"\n");
+        Path mod = Jars.write(dir.resolve("mod.jar"), Sources.entries(Sources.compile(before,
+                "package m; @net.minecraftforge.fml.common.Mod(\"m\") public class M { public static String t() { return net.minecraftforge.common.MinecraftForge.BUS + new g.World().time; } }"),
+                "META-INF/mods.toml", "modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"m\"\nversion=\"${file.jarVersion}\"\ndisplayName=\"The \\\"M\\\"\"\n"
+                        + "[[dependencies.m]]\nmodId=\"forge\"\nmandatory=true\nversionRange=\"[47,)\"\n[[dependencies.m]]\nmodId=\"lib\"\nmandatory=true\nversionRange=\"[3,)\"\nordering=\"NONE\"\nside=\"BOTH\"\n",
+                "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nImplementation-Version: 3.2\nMixinConfigs: m.mixins.json\n\n", "m.mixins.json", "{\"package\":\"m.mixin\"}",
+                "META-INF/accesstransformer.cfg", "public g.World time # why\n", "META-INF/coremods.json", "{}",
+                "META-INF/jarjar/metadata.json", "{\"jars\":[{\"identifier\":{\"group\":\"i\",\"artifact\":\"inner\"},\"version\":{\"range\":\"[1,)\",\"artifactVersion\":\"1\"},\"path\":\"META-INF/jarjar/inner.jar\"}]}",
+                "META-INF/jarjar/inner.jar", inner));
+        ModFile file = ModReader.read(mod);
+        GameIndex newIndex = new GameIndex(newJar);
+        NameMap names = new io.github.gmwester.ultimateloader.link.AcrossLoaders(oldJar.names(), newIndex);
+        Host host = new Host(McVersion.parse("1.21.1"), Loader.NEOFORGE, "21.1.268", Side.CLIENT, dir);
+        Path out = dir.resolve("out.jar");
+        ModTranslator.Result result = new ModTranslator(host, newIndex, Collections.<String>emptyList()).translate(file, file.identities().get(0), names, new GameIndex(oldJar), null, out, notes);
+        assertEquals("[g/World.time] [inner]", result.open + " " + result.inside);
+        ModFile translated = ModReader.read(out);
+        assertNull(translated.problem());
+        ModInfo info = translated.identities().get(0);
+        assertEquals("NEOFORGE m 3.2 The \"M\" [m.mixins.json] [META-INF/jarjar/inner.jar]", info.loader + " " + info.id + " " + info.version + " " + info.name + " " + info.mixins + " " + info.nestedJars);
+        String toml = text(out, "META-INF/neoforge.mods.toml");
+        assertTrue(toml.contains("modId=\"lib\"\ntype=\"optional\"\nversionRange=\"[0,)\"\nordering=\"AFTER\""), toml);
+        assertFalse(toml.contains("\"forge\""), toml);
+        for (String gone : new String[] {"META-INF/mods.toml", "META-INF/coremods.json", "META-INF/accesstransformer.cfg"}) assertNull(text(out, gone), gone);
+        assertTrue(new String(new JarSet(out).find("m/M"), StandardCharsets.ISO_8859_1).contains("Lnet/neoforged/fml/common/Mod;"));
+        assertEquals(1, notes.count(Notes.Kind.MIXIN), "core mods cannot be translated");
+
+        host = new Host(McVersion.parse("1.20.1"), Loader.FORGE, "47.4", Side.CLIENT, dir);
+        new ModTranslator(host, new GameIndex(oldJar), Collections.<String>emptyList()).translate(file, file.identities().get(0), new io.github.gmwester.ultimateloader.link.Chain(), new GameIndex(oldJar), null, out, notes);
+        info = ModReader.read(out).identities().get(0);
+        assertEquals("FORGE [m.mixins.json]", info.loader + " " + info.mixins);
+        assertTrue(text(out, "META-INF/mods.toml").contains("mandatory=false"));
+    }
+
+    @Test
+    void whatAnAccessTransformerAsksFor() {
+        assertEquals("[a/B, a/B.f, a/B.m(La/C;)V]", new java.util.TreeSet<>(AccessRules.transformer("# comment\npublic a.B # why\npublic-f a.B f\nprotected a.B m(La/C;)V\npublic a.B *\npublic a.B *()\nnonsense here\n",
+                new io.github.gmwester.ultimateloader.link.Chain())).toString());
+    }
 }

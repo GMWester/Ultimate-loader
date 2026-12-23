@@ -329,7 +329,7 @@ public final class Bundle {
     }
 
     private static String quote(String text) {
-        return Json.write(text);
+        return Json.write(text).trim();
     }
 
     /** Forge looks for one marked class per mod. The mods themselves are started elsewhere. */

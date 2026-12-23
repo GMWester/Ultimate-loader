@@ -4,10 +4,14 @@ import io.github.gmwester.ultimateloader.Main;
 import io.github.gmwester.ultimateloader.fabric.Bundle;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
+import io.github.gmwester.ultimateloader.game.Libraries;
 import io.github.gmwester.ultimateloader.host.Host;
 import io.github.gmwester.ultimateloader.host.HostClasses;
+import io.github.gmwester.ultimateloader.link.AcrossLoaders;
+import io.github.gmwester.ultimateloader.link.Chain;
 import io.github.gmwester.ultimateloader.link.NameMap;
 import io.github.gmwester.ultimateloader.link.Universe;
+import io.github.gmwester.ultimateloader.mod.Loader;
 import io.github.gmwester.ultimateloader.mod.ModFile;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
 import io.github.gmwester.ultimateloader.mod.ModReader;
@@ -18,6 +22,7 @@ import io.github.gmwester.ultimateloader.net.FabricApi;
 import io.github.gmwester.ultimateloader.net.Fetcher;
 import io.github.gmwester.ultimateloader.net.ForgeFabricApi;
 import io.github.gmwester.ultimateloader.net.GameFiles;
+import io.github.gmwester.ultimateloader.net.LoaderApi;
 import io.github.gmwester.ultimateloader.net.MissingData;
 import io.github.gmwester.ultimateloader.plan.Decision;
 import io.github.gmwester.ultimateloader.plan.Route;
@@ -38,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -82,6 +88,7 @@ final class Translations {
     private final List<Path> fabricJars = new ArrayList<>();
     private final Fetcher fetcher = new Fetcher(Fetcher.defaultCache());
     private Path fabricLoader;
+    private final Map<String, JarSet> apis = new HashMap<>();
     private final StringBuilder surroundings = new StringBuilder();
     private GameIndex game;
 
@@ -292,30 +299,47 @@ final class Translations {
         return best;
     }
 
-    /** The game a mod was made for, and the Fabric API of that time, which is just as much part of what it relies on. */
+    /** The game a mod was made for, and the API of its loader at that time, which is just as much part of what it relies on. */
     private GameIndex source(ModInfo mod, McVersion version, Namespace names) throws MissingData {
         GameIndex old = universe.game(version, names);
         // Fabric API itself is made of parts that call each other, and they all come along.
-        if (!mod.loader.isFabricLike() || mod.id.equals("fabric-api") || mod.id.equals("fabric")) return old;
-        try {
-            Path api = new FabricApi(fetcher).forGame(version);
-            List<Path> jars = new ArrayList<>();
-            jars.add(api);
-            for (ModInfo identity : ModReader.read(api).identities()) {
-                for (String nested : identity.nestedJars) jars.add(unpack(api, nested));
+        if (mod.id.equals("fabric-api") || mod.id.equals("fabric")) return old;
+        JarSet api = api(mod.loader, version);
+        return api == null ? old : new GameIndex(old.asSource(), api);
+    }
+
+    /** Null when it cannot be had. */
+    private JarSet api(Loader loader, McVersion version) {
+        String key = (loader.isFabricLike() ? "fabric" : loader) + " " + version;
+        synchronized (apis) {
+            if (apis.containsKey(key)) return apis.get(key);
+            JarSet api = null;
+            try {
+                List<Path> jars = new ArrayList<>();
+                if (loader.isFabricLike()) {
+                    Path file = new FabricApi(fetcher).forGame(version);
+                    jars.add(file);
+                    for (ModInfo identity : ModReader.read(file).identities()) {
+                        for (String nested : identity.nestedJars) jars.add(unpack(file, nested));
+                    }
+                } else if (loader.isForgeLike()) {
+                    jars.addAll(new LoaderApi(fetcher).jars(loader, version));
+                }
+                if (!jars.isEmpty()) api = new JarSet(jars);
+            } catch (IOException e) {
+                // Less is known about what the mod uses then.
             }
-            return new GameIndex(old.asSource(), new JarSet(jars));
-        } catch (IOException e) {
-            return old;
+            apis.put(key, api);
+            return api;
         }
     }
 
     /** Rules are written with Mojang's names, which exist from 1.14.4 on. */
-    private Rules rules(McVersion version, Namespace from, Namespace to) throws MissingData {
+    private Rules rules(McVersion version, Namespace from, Namespace to, GameIndex source) throws MissingData {
         if (version.before("1.14.4") || host.game.before("1.14.4")) return null;
         Namespace real = Namespace.MOJANG;
-        GameIndex old = universe.game(version, real);
-        GameIndex now = universe.game(host.game, real);
+        GameIndex old = new GameIndex(universe.game(version, real).asSource(), new Libraries(source.asSource()));
+        GameIndex now = new GameIndex(universe.game(host.game, real).asSource(), new Libraries(game().asSource()));
         return Rules.load(old.asSource().names(), old, universe.between(real, version, from, version), now.asSource().names(), now,
                 universe.between(real, host.game, to, host.game));
     }
@@ -355,7 +379,9 @@ final class Translations {
         Namespace to = Universe.namesAtRuntime(host.loader, host.game);
         NameMap names = universe.between(from, decision.madeFor(), to, host.game);
         GameIndex source = source(mod, decision.madeFor(), from);
-        Rules rules = rules(decision.madeFor(), from, to);
+        JarSet api = mod.loader.isForgeLike() ? api(mod.loader, decision.madeFor()) : null;
+        if (api != null) names = new Chain(names, new AcrossLoaders(api.names(), game()));
+        Rules rules = rules(decision.madeFor(), from, to, source);
         Notes notes = new Notes();
         ModTranslator.Result result = new ModTranslator(host, game(), present).translate(decision.file(), mod, names, source, rules, out, notes);
         Status status = notes.hasLosses() ? Status.PARTIAL : Status.TRANSLATED;

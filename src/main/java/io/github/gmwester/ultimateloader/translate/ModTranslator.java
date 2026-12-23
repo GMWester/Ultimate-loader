@@ -69,7 +69,7 @@ public final class ModTranslator {
         return result;
     }
 
-    private void write(Path in, ModInfo mod, NameMap names, GameIndex source, Rules rules, Path out, Result result, Notes notes) throws IOException {
+    private void write(Path in, ModInfo mod, NameMap names, GameIndex source, Rules replacements, Path out, Result result, Notes notes) throws IOException {
         Map<String, byte[]> classes = new LinkedHashMap<>();
         Map<String, byte[]> others = new LinkedHashMap<>();
         read(in, classes, others);
@@ -77,17 +77,18 @@ public final class ModTranslator {
         List<String> configs = new ArrayList<>();
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
         MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rewrite(configs, classes, others);
-        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(rules).rewrite(prepared.classes);
+        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(replacements).rewrite(prepared.classes);
         others = prepared.resources;
         result.open.addAll(rewritten.open);
-        if (mod.accessRules != null && others.containsKey(mod.accessRules) && mod.loader.isFabricLike()) {
-            result.open.addAll(AccessRules.widener(new String(others.get(mod.accessRules), StandardCharsets.UTF_8), names));
+        if (mod.accessRules != null && others.containsKey(mod.accessRules)) {
+            String rules = new String(others.get(mod.accessRules), StandardCharsets.UTF_8);
+            result.open.addAll(mod.loader.isFabricLike() ? AccessRules.widener(rules, names) : AccessRules.transformer(rules, names));
         }
 
         List<String> nested = new ArrayList<>();
         for (String jar : mod.nestedJars) {
             byte[] content = others.remove(jar);
-            byte[] translated = content == null ? null : nested(content, mod, names, source, rules, result, notes);
+            byte[] translated = content == null ? null : nested(content, mod, names, source, replacements, result, notes);
             if (translated != null) {
                 others.put(jar, translated);
                 nested.add(jar);
@@ -98,6 +99,9 @@ public final class ModTranslator {
             Map<?, ?> json = root instanceof List ? (Map<?, ?>) ((List<?>) root).get(0) : (Map<?, ?>) root;
             others.put("fabric.mod.json", Json.write(fabricMetadata(json, nested, present)).getBytes(StandardCharsets.UTF_8));
             others.remove("quilt.mod.json");
+        } else if (host.loader.isForgeLike()) {
+            if (others.containsKey("META-INF/coremods.json")) notes.add(Notes.Kind.MIXIN, "coremods");
+            ForgeMetadata.write(host, mod, others, nested);
         }
 
         try (OutputStream stream = Files.newOutputStream(out); ZipOutputStream zip = new ZipOutputStream(stream)) {

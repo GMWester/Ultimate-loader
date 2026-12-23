@@ -97,11 +97,28 @@ public final class ModReader {
         if (!modernForge && (found.isEmpty() || zip.getEntry("mcmod.info") != null)) {
             oldForge();
         }
+        if (modernForge && found.size() > 1 && found.get(0).loader.isFabricLike() && !hasForgeCode()) found.removeIf(mod -> mod.loader.isForgeLike());
         attempt("litemod.json", this::liteLoader);
         attempt("riftmod.json", this::rift);
         if (found.isEmpty() && broken == null) {
             modLoader();
         }
+    }
+
+    /** Whether any class carries the mark that Forge and NeoForge start a mod by. A file without classes needs none. */
+    private boolean hasForgeCode() throws IOException {
+        boolean any = false;
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry entry = entries.nextElement();
+            if (!entry.getName().endsWith(".class")) continue;
+            any = true;
+            try (InputStream in = zip.getInputStream(entry)) {
+                String content = new String(Files2.readAll(in), StandardCharsets.ISO_8859_1);
+                if (content.contains("Lnet/minecraftforge/fml/common/Mod;") || content.contains("Lnet/neoforged/fml/common/Mod;")) return true;
+            }
+        }
+        return !any;
     }
 
     private interface Part {
