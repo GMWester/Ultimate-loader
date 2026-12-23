@@ -15,4 +15,8 @@ public class Minecraft {
     public MultiPlayerGameMode gameMode;
 
     public native Window getWindow();
+
+    public DeltaTracker getDeltaTracker() {
+        return null;
+    }
 }

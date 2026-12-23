@@ -906,7 +906,7 @@ public final class ClassRewriter extends Remapper {
                 mv.visitLdcInsn(modId);
                 mv.visitLdcInsn(owner.replace('/', '.') + "." + method);
                 mv.visitMethodInsn(INVOKESTATIC, helper, "missing", "(Ljava/lang/String;Ljava/lang/String;)V", false);
-                Shapes.empty(mv, Type.getReturnType(newDesc));
+                shapes.instead(mv, Type.getReturnType(newDesc));
             });
             return new Call(INVOKESTATIC, name, added, full, itf, false);
         }
@@ -1253,6 +1253,10 @@ public final class ClassRewriter extends Remapper {
                 map(from);
                 if (standIns.covers(from) && (rules == null || !reads || rules.field(from, field, desc).isEmpty())) {
                     notes.lost();
+                    if (opcode == GETSTATIC && shapes.canMake(Type.getType(type))) {
+                        shapes.instead(mv, Type.getType(type));
+                        return;
+                    }
                     standIns.usedField(from, isStatic, field, type);
                     mv.visitFieldInsn(opcode, there, field, type);
                     return;
@@ -1287,7 +1291,7 @@ public final class ClassRewriter extends Remapper {
                     notes.lost();
                     if (!reads) Shapes.drop(mv, old);
                     if (!isStatic) mv.visitInsn(POP);
-                    if (reads) Shapes.empty(mv, old);
+                    if (reads) shapes.instead(mv, old);
                     return;
                 }
                 open(found);

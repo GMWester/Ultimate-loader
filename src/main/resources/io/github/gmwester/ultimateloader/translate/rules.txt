@@ -314,6 +314,273 @@ ClientPlayNetworking.send(FabricPacket) -> shims/ClientChannels.send(shims/Fabri
 ClientPlayNetworking.canSend(networking/v1/PacketType) -> shims/ClientChannels.canSend(shims/PacketType)
 ClientPlayNetworking.createC2SPacket(ResourceLocation, FriendlyByteBuf) -> shims/ClientChannels.packet
 
+# ---------------------------------------------------------------- Fabric API: names since 26.1
+# Until then it used names of its own for the game's things. Proposed by ApiDiff, looked at by a person.
+default net/fabricmc/fabric/api/event/Event -> shims/Quiet.event()
+class biome/v1/BiomeModificationContext$SpawnSettingsContext -> biome/v1/BiomeModificationContext$MobSpawnSettingsContext
+class blockview/v2/FabricBlockView -> blockgetter/v2/FabricBlockGetter
+class blockview/v2/RenderDataBlockEntity -> blockgetter/v2/RenderDataBlockEntity
+class client/command/v2/ClientCommandManager -> client/command/v2/ClientCommands
+class client/event/lifecycle/v1/ClientTickEvents$EndWorldTick -> client/event/lifecycle/v1/ClientTickEvents$EndLevelTick
+class client/event/lifecycle/v1/ClientTickEvents$StartWorldTick -> client/event/lifecycle/v1/ClientTickEvents$StartLevelTick
+class client/event/lifecycle/v1/ClientWorldEvents -> client/event/lifecycle/v1/ClientLevelEvents
+class client/event/lifecycle/v1/ClientWorldEvents$AfterClientWorldChange -> client/event/lifecycle/v1/ClientLevelEvents$AfterClientLevelChange
+class client/itemgroup/v1/FabricCreativeInventoryScreen -> client/creativetab/v1/FabricCreativeModeInventoryScreen
+class client/keybinding/v1/KeyBindingHelper -> client/keymapping/v1/KeyMappingHelper
+class client/model/loading/v1/FabricBakedModelManager -> client/model/loading/v1/FabricModelManager
+class client/model/loading/v1/wrapper/WrapperUnbakedGroupedBlockStateModel -> client/model/loading/v1/wrapper/WrapperUnbakedRootBlockStateModel
+class client/networking/v1/C2SConfigurationChannelEvents -> client/networking/v1/ServerboundConfigurationChannelEvents
+class client/networking/v1/C2SConfigurationChannelEvents$Register -> client/networking/v1/ServerboundConfigurationChannelEvents$Register
+class client/networking/v1/C2SConfigurationChannelEvents$Unregister -> client/networking/v1/ServerboundConfigurationChannelEvents$Unregister
+class client/networking/v1/C2SPlayChannelEvents -> client/networking/v1/ServerboundPlayChannelEvents
+class client/networking/v1/C2SPlayChannelEvents$Register -> client/networking/v1/ServerboundPlayChannelEvents$Register
+class client/networking/v1/C2SPlayChannelEvents$Unregister -> client/networking/v1/ServerboundPlayChannelEvents$Unregister
+class client/particle/v1/FabricSpriteProvider -> client/particle/v1/FabricSpriteSet
+class client/particle/v1/ParticleFactoryRegistry -> client/particle/v1/ParticleProviderRegistry
+class client/particle/v1/ParticleFactoryRegistry$PendingParticleFactory -> client/particle/v1/ParticleProviderRegistry$PendingParticleProvider
+class client/particle/v1/ParticleRenderEvents$AllowBlockDustTint -> client/particle/v1/ParticleRenderEvents$AllowTerrainParticleTint
+class client/particle/v1/ParticleRendererRegistry -> client/particle/v1/ParticleGroupRegistry
+class client/rendering/v1/AtlasSourceRegistry -> client/rendering/v1/SpriteSourceRegistry
+class client/rendering/v1/DrawItemStackOverlayCallback -> client/rendering/v1/ExtractItemDecorationsCallback
+class client/rendering/v1/EntityModelLayerRegistry -> client/rendering/v1/ModelLayerRegistry
+class client/rendering/v1/EntityModelLayerRegistry$TexturedEquipmentModelDataProvider -> client/rendering/v1/ModelLayerRegistry$TexturedArmorModelSetProvider
+class client/rendering/v1/EntityModelLayerRegistry$TexturedModelDataProvider -> client/rendering/v1/ModelLayerRegistry$TexturedLayerDefinitionProvider
+class client/rendering/v1/LivingEntityFeatureRendererRegistrationCallback -> client/rendering/v1/LivingEntityRenderLayerRegistrationCallback
+class client/rendering/v1/LivingEntityFeatureRendererRegistrationCallback$RegistrationHelper -> client/rendering/v1/LivingEntityRenderLayerRegistrationCallback$RegistrationHelper
+class client/rendering/v1/SpecialGuiElementRegistry -> client/rendering/v1/PictureInPictureRendererRegistry
+class client/rendering/v1/SpecialGuiElementRegistry$Context -> client/rendering/v1/PictureInPictureRendererRegistry$Context
+class client/rendering/v1/SpecialGuiElementRegistry$Factory -> client/rendering/v1/PictureInPictureRendererRegistry$Factory
+class client/rendering/v1/TooltipComponentCallback -> client/rendering/v1/ClientTooltipComponentCallback
+class client/rendering/v1/world/AbstractWorldRenderContext -> client/rendering/v1/level/AbstractLevelRenderContext
+class client/rendering/v1/world/WorldExtractionContext -> client/rendering/v1/level/LevelExtractionContext
+class client/rendering/v1/world/WorldRenderContext -> client/rendering/v1/level/LevelRenderPassRenderContext
+class client/rendering/v1/world/WorldRenderEvents -> client/rendering/v1/level/LevelRenderEvents
+class client/rendering/v1/world/WorldRenderEvents$AfterBlockOutlineExtraction -> client/rendering/v1/level/LevelExtractionEvents$AfterBlockOutlineExtraction
+class client/rendering/v1/world/WorldRenderEvents$BeforeBlockOutline -> client/rendering/v1/level/LevelRenderEvents$BeforeBlockOutline
+class client/rendering/v1/world/WorldRenderEvents$BeforeTranslucent -> client/rendering/v1/level/LevelRenderEvents$BeforeTranslucentTerrain
+class client/rendering/v1/world/WorldRenderEvents$EndExtraction -> client/rendering/v1/level/LevelExtractionEvents$EndExtraction
+class client/rendering/v1/world/WorldRenderEvents$EndMain -> client/rendering/v1/level/LevelRenderEvents$EndMain
+class client/rendering/v1/world/WorldRenderEvents$StartMain -> client/rendering/v1/level/LevelRenderEvents$StartMain
+class client/rendering/v1/world/WorldTerrainRenderContext -> client/rendering/v1/level/LevelRenderPassRenderContext
+class client/screen/v1/ScreenEvents$AfterRender -> client/screen/v1/ScreenEvents$AfterExtract
+class client/screen/v1/ScreenEvents$BeforeRender -> client/screen/v1/ScreenEvents$BeforeExtract
+class command/v2/FabricEntitySelectorReader -> command/v2/FabricEntitySelectorParser
+class entity/event/v1/ServerEntityWorldChangeEvents -> entity/event/v1/ServerEntityLevelChangeEvents
+class entity/event/v1/ServerEntityWorldChangeEvents$AfterEntityChange -> entity/event/v1/ServerEntityLevelChangeEvents$AfterEntityChange
+class entity/event/v1/ServerEntityWorldChangeEvents$AfterPlayerChange -> entity/event/v1/ServerEntityLevelChangeEvents$AfterPlayerChange
+class event/lifecycle/v1/ServerChunkEvents$LevelTypeChange -> event/lifecycle/v1/ServerChunkEvents$FullChunkStatusChange
+class event/lifecycle/v1/ServerTickEvents$EndWorldTick -> event/lifecycle/v1/ServerTickEvents$EndLevelTick
+class event/lifecycle/v1/ServerTickEvents$StartWorldTick -> event/lifecycle/v1/ServerTickEvents$StartLevelTick
+class event/lifecycle/v1/ServerWorldEvents -> event/lifecycle/v1/ServerLevelEvents
+class event/lifecycle/v1/ServerWorldEvents$Load -> event/lifecycle/v1/ServerLevelEvents$Load
+class event/lifecycle/v1/ServerWorldEvents$Unload -> event/lifecycle/v1/ServerLevelEvents$Unload
+class item/v1/ComponentTooltipAppenderRegistry -> item/v1/ItemComponentTooltipProviderRegistry
+class item/v1/FabricItem$Settings -> item/v1/FabricItem$Properties
+class itemgroup/v1/FabricItemGroup -> creativetab/v1/FabricCreativeModeTab
+class itemgroup/v1/FabricItemGroupEntries -> creativetab/v1/FabricCreativeModeTabOutput
+class itemgroup/v1/ItemGroupEvents -> creativetab/v1/CreativeModeTabEvents
+class itemgroup/v1/ItemGroupEvents$ModifyEntries -> creativetab/v1/CreativeModeTabEvents$ModifyOutput
+class itemgroup/v1/ItemGroupEvents$ModifyEntriesAll -> creativetab/v1/CreativeModeTabEvents$ModifyOutputAll
+class networking/v1/FabricServerConfigurationNetworkHandler -> networking/v1/FabricServerConfigurationPacketListenerImpl
+class networking/v1/PacketByteBufs -> networking/v1/FriendlyByteBufs
+class networking/v1/S2CConfigurationChannelEvents -> networking/v1/ClientboundConfigurationChannelEvents
+class networking/v1/S2CConfigurationChannelEvents$Register -> networking/v1/ClientboundConfigurationChannelEvents$Register
+class networking/v1/S2CConfigurationChannelEvents$Unregister -> networking/v1/ClientboundConfigurationChannelEvents$Unregister
+class networking/v1/S2CPlayChannelEvents -> networking/v1/ClientboundPlayChannelEvents
+class networking/v1/S2CPlayChannelEvents$Register -> networking/v1/ClientboundPlayChannelEvents$Register
+class networking/v1/S2CPlayChannelEvents$Unregister -> networking/v1/ClientboundPlayChannelEvents$Unregister
+class object/builder/v1/entity/FabricTrackedDataRegistry -> object/builder/v1/entity/FabricEntityDataRegistry
+class particle/v1/FabricBlockStateParticleEffect -> particle/v1/FabricBlockParticleOption
+class registry/LandPathNodeTypesRegistry -> registry/LandPathTypeRegistry
+class registry/LandPathNodeTypesRegistry$DynamicPathNodeTypeProvider -> registry/LandPathTypeRegistry$DynamicPathTypeProvider
+class registry/LandPathNodeTypesRegistry$PathNodeTypeProvider -> registry/LandPathTypeRegistry$PathTypeProvider
+class registry/LandPathNodeTypesRegistry$StaticPathNodeTypeProvider -> registry/LandPathTypeRegistry$StaticPathTypeProvider
+class registry/SculkSensorFrequencyRegistry -> registry/VibrationFrequencyRegistry
+class renderer/v1/Renderer -> client/renderer/v1/Renderer
+class renderer/v1/mesh/Mesh -> client/renderer/v1/mesh/Mesh
+class renderer/v1/mesh/MeshView -> client/renderer/v1/mesh/MeshView
+class renderer/v1/mesh/MutableMesh -> client/renderer/v1/mesh/MutableMesh
+class renderer/v1/mesh/MutableQuadView -> client/renderer/v1/mesh/MutableQuadView
+class renderer/v1/mesh/QuadAtlas -> client/renderer/v1/mesh/QuadAtlas
+class renderer/v1/mesh/QuadEmitter -> client/renderer/v1/mesh/QuadEmitter
+class renderer/v1/mesh/QuadTransform -> client/renderer/v1/mesh/QuadTransform
+class renderer/v1/mesh/QuadView -> client/renderer/v1/mesh/QuadView
+class renderer/v1/mesh/ShadeMode -> client/renderer/v1/mesh/ShadeMode
+class renderer/v1/model/FabricBlockModelPart -> client/renderer/v1/model/FabricBlockStateModelPart
+class renderer/v1/model/FabricBlockStateModel -> client/renderer/v1/model/FabricBlockStateModel
+class renderer/v1/model/MeshBakedGeometry -> client/renderer/v1/model/MeshQuadCollection
+class renderer/v1/model/ModelBakeSettingsHelper -> client/renderer/v1/model/ModelStateHelper
+class renderer/v1/model/ModelHelper -> client/renderer/v1/model/ModelHelper
+class renderer/v1/model/SpriteFinder -> client/renderer/v1/sprite/SpriteFinder
+class renderer/v1/render/FabricLayerRenderState -> client/renderer/v1/render/FabricLayerRenderState
+class renderer/v1/sprite/FabricErrorCollectingSpriteGetter -> client/renderer/v1/sprite/FabricMaterialBaker
+class renderer/v1/sprite/FabricSpriteAtlasTexture -> client/renderer/v1/sprite/FabricTextureAtlas
+class renderer/v1/sprite/FabricStitchResult -> client/renderer/v1/sprite/FabricPreparations
+class renderer/v1/sprite/SpriteFinderGetter -> client/renderer/v1/sprite/SpriteFinderGetter
+class resource/v1/reloader/SimpleResourceReloader -> resource/v1/reloader/SimpleReloadListener
+class screenhandler/v1/ExtendedScreenHandlerFactory -> menu/v1/ExtendedMenuProvider
+class screenhandler/v1/ExtendedScreenHandlerType -> menu/v1/ExtendedMenuType
+class screenhandler/v1/ExtendedScreenHandlerType$ExtendedFactory -> menu/v1/ExtendedMenuType$ExtendedFactory
+class screenhandler/v1/FabricScreenHandlerFactory -> menu/v1/FabricMenuProvider
+class serialization/v1/view/FabricReadView -> serialization/v1/value/FabricValueInput
+class serialization/v1/view/FabricWriteView -> serialization/v1/value/FabricValueOutput
+class transfer/v1/item/InventoryStorage -> transfer/v1/item/ContainerStorage
+biome/v1/BiomeModificationContext.getSpawnSettings -> biome/v1/BiomeModificationContext.getMobSpawnSettings
+biome/v1/BiomeModificationContext$EffectsContext.setFoliageColor -> biome/v1/BiomeModificationContext$EffectsContext.setFoliageColorOverride
+biome/v1/BiomeModificationContext$EffectsContext.clearFoliageColor -> biome/v1/BiomeModificationContext$EffectsContext.clearFoliageColorOverride
+biome/v1/BiomeModificationContext$EffectsContext.setDryFoliageColor -> biome/v1/BiomeModificationContext$EffectsContext.setDryFoliageColorOverride
+biome/v1/BiomeModificationContext$EffectsContext.clearDryFoliageColor -> biome/v1/BiomeModificationContext$EffectsContext.clearDryFoliageColorOverride
+biome/v1/BiomeModificationContext$EffectsContext.setGrassColor -> biome/v1/BiomeModificationContext$EffectsContext.setGrassColorOverride
+biome/v1/BiomeModificationContext$EffectsContext.clearGrassColor -> biome/v1/BiomeModificationContext$EffectsContext.clearGrassColorOverride
+biome/v1/BiomeModificationContext$SpawnSettingsContext.setCreatureSpawnProbability -> biome/v1/BiomeModificationContext$MobSpawnSettingsContext.setCreatureGenerationProbability
+biome/v1/BiomeModificationContext$SpawnSettingsContext.getSpawnEntries -> biome/v1/BiomeModificationContext$MobSpawnSettingsContext.getMobs
+biome/v1/BiomeModificationContext$SpawnSettingsContext.setSpawnCost -> biome/v1/BiomeModificationContext$MobSpawnSettingsContext.addMobCharge
+biome/v1/BiomeModificationContext$SpawnSettingsContext.clearSpawnCost -> biome/v1/BiomeModificationContext$MobSpawnSettingsContext.clearMobCharge
+biome/v1/BiomeSelectionContext.getBiomeRegistryEntry -> biome/v1/BiomeSelectionContext.getBiomeHolder
+client/command/v2/FabricClientCommandSource.getWorld -> client/command/v2/FabricClientCommandSource.getLevel
+client/event/lifecycle/v1/ClientTickEvents.START_WORLD_TICK -> client/event/lifecycle/v1/ClientTickEvents.START_LEVEL_TICK
+client/event/lifecycle/v1/ClientTickEvents.END_WORLD_TICK -> client/event/lifecycle/v1/ClientTickEvents.END_LEVEL_TICK
+client/event/lifecycle/v1/ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE -> client/event/lifecycle/v1/ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE
+client/event/lifecycle/v1/ClientWorldEvents$AfterClientWorldChange.afterWorldChange -> client/event/lifecycle/v1/ClientLevelEvents$AfterClientLevelChange.afterLevelChange
+client/itemgroup/v1/FabricCreativeInventoryScreen.getItemGroupsOnPage -> client/creativetab/v1/FabricCreativeModeInventoryScreen.getTabsOnPage
+client/itemgroup/v1/FabricCreativeInventoryScreen.getSelectedItemGroup -> client/creativetab/v1/FabricCreativeModeInventoryScreen.getSelectedTab
+client/itemgroup/v1/FabricCreativeInventoryScreen.setSelectedItemGroup -> client/creativetab/v1/FabricCreativeModeInventoryScreen.setSelectedTab
+client/keybinding/v1/KeyBindingHelper.registerKeyBinding -> client/keymapping/v1/KeyMappingHelper.registerKeyMapping
+client/model/loading/v1/ModelModifier$AfterBakeItem$Context.bakeContext -> client/model/loading/v1/ModelModifier$AfterBakeItem$Context.bakingContext
+client/model/loading/v1/ModelModifier$BeforeBakeItem$Context.bakeContext -> client/model/loading/v1/ModelModifier$BeforeBakeItem$Context.bakingContext
+client/networking/v1/ClientConfigurationNetworking$Context.networkHandler -> client/networking/v1/ClientConfigurationNetworking$Context.packetListener
+client/networking/v1/ClientPlayNetworking.createC2SPacket -> client/networking/v1/ClientPlayNetworking.createServerboundPacket
+client/particle/v1/ParticleRenderEvents.ALLOW_BLOCK_DUST_TINT -> client/particle/v1/ParticleRenderEvents.ALLOW_TERRAIN_PARTICLE_TINT
+client/particle/v1/ParticleRenderEvents$AllowBlockDustTint.allowBlockDustTint -> client/particle/v1/ParticleRenderEvents$AllowTerrainParticleTint.allowTerrainParticleTint
+client/particle/v1/ParticleRendererRegistry.getParticleTextureSheet -> client/particle/v1/ParticleGroupRegistry.getParticleRenderType
+client/rendering/v1/EntityModelLayerRegistry.registerEquipmentModelLayers -> client/rendering/v1/ModelLayerRegistry.registerArmorModelLayers
+client/rendering/v1/EntityModelLayerRegistry$TexturedEquipmentModelDataProvider.createEquipmentModelData -> client/rendering/v1/ModelLayerRegistry$TexturedArmorModelSetProvider.createArmorModelSet
+client/rendering/v1/EntityModelLayerRegistry$TexturedModelDataProvider.createModelData -> client/rendering/v1/ModelLayerRegistry$TexturedLayerDefinitionProvider.createLayerDefinition
+client/rendering/v1/LivingEntityFeatureRendererRegistrationCallback.registerRenderers -> client/rendering/v1/LivingEntityRenderLayerRegistrationCallback.registerLayers
+client/rendering/v1/SpecialGuiElementRegistry$Context.client -> client/rendering/v1/PictureInPictureRendererRegistry$Context.minecraft
+client/rendering/v1/SpecialGuiElementRegistry$Factory.createSpecialRenderer -> client/rendering/v1/PictureInPictureRendererRegistry$Factory.createRenderer
+client/rendering/v1/TooltipComponentCallback.getComponent -> client/rendering/v1/ClientTooltipComponentCallback.getClientComponent
+client/rendering/v1/hud/VanillaHudElements.STATUS_EFFECTS -> client/rendering/v1/hud/VanillaHudElements.MOB_EFFECTS
+client/rendering/v1/world/AbstractWorldRenderContext.worldRenderer -> client/rendering/v1/level/AbstractLevelRenderContext.levelRenderer
+client/rendering/v1/world/AbstractWorldRenderContext.worldState -> client/rendering/v1/level/AbstractLevelRenderContext.levelState
+client/rendering/v1/world/WorldExtractionContext.world -> client/rendering/v1/level/LevelExtractionContext.level
+client/rendering/v1/world/WorldExtractionContext.tickCounter -> client/rendering/v1/level/LevelExtractionContext.deltaTracker
+client/rendering/v1/world/WorldRenderEvents.BEFORE_ENTITIES -> client/rendering/v1/level/LevelRenderEvents.AFTER_OPAQUE_TERRAIN
+client/rendering/v1/world/WorldRenderEvents.AFTER_ENTITIES -> client/rendering/v1/level/LevelRenderEvents.AFTER_SOLID_FEATURES
+client/rendering/v1/world/WorldRenderEvents.BEFORE_DEBUG_RENDER -> client/rendering/v1/level/LevelRenderEvents.AFTER_TRANSLUCENT_FEATURES
+client/rendering/v1/world/WorldRenderEvents.BEFORE_TRANSLUCENT -> client/rendering/v1/level/LevelRenderEvents.BEFORE_TRANSLUCENT_TERRAIN
+client/rendering/v1/world/WorldTerrainRenderContext.sectionState -> client/rendering/v1/level/LevelRenderPassRenderContext.sectionsToRender
+client/screen/v1/ScreenEvents.beforeRender -> client/screen/v1/ScreenEvents.beforeExtract
+client/screen/v1/ScreenEvents.afterRender -> client/screen/v1/ScreenEvents.afterExtract
+client/screen/v1/Screens.getButtons -> client/screen/v1/Screens.getWidgets
+client/screen/v1/Screens.getTextRenderer -> client/screen/v1/Screens.getFont
+client/screen/v1/Screens.getClient -> client/screen/v1/Screens.getMinecraft
+entity/event/v1/ServerEntityWorldChangeEvents.AFTER_ENTITY_CHANGE_WORLD -> entity/event/v1/ServerEntityLevelChangeEvents.AFTER_ENTITY_CHANGE_LEVEL
+entity/event/v1/ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD -> entity/event/v1/ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL
+entity/event/v1/ServerEntityWorldChangeEvents$AfterEntityChange.afterChangeWorld -> entity/event/v1/ServerEntityLevelChangeEvents$AfterEntityChange.afterChangeLevel
+entity/event/v1/ServerEntityWorldChangeEvents$AfterPlayerChange.afterChangeWorld -> entity/event/v1/ServerEntityLevelChangeEvents$AfterPlayerChange.afterChangeLevel
+event/lifecycle/v1/ServerChunkEvents.CHUNK_LEVEL_TYPE_CHANGE -> event/lifecycle/v1/ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE
+event/lifecycle/v1/ServerChunkEvents$LevelTypeChange.onChunkLevelTypeChange -> event/lifecycle/v1/ServerChunkEvents$FullChunkStatusChange.onFullChunkStatusChange
+event/lifecycle/v1/ServerTickEvents.START_WORLD_TICK -> event/lifecycle/v1/ServerTickEvents.START_LEVEL_TICK
+event/lifecycle/v1/ServerTickEvents.END_WORLD_TICK -> event/lifecycle/v1/ServerTickEvents.END_LEVEL_TICK
+event/lifecycle/v1/ServerWorldEvents$Load.onWorldLoad -> event/lifecycle/v1/ServerLevelEvents$Load.onLevelLoad
+event/lifecycle/v1/ServerWorldEvents$Unload.onWorldUnload -> event/lifecycle/v1/ServerLevelEvents$Unload.onLevelUnload
+event/registry/DynamicRegistries.getDynamicRegistries -> event/registry/DynamicRegistries.getAllDynamicRegistries
+event/registry/DynamicRegistryView.asDynamicRegistryManager -> event/registry/DynamicRegistryView.asRegistryAccess
+event/registry/FabricRegistryBuilder.createSimple -> event/registry/FabricRegistryBuilder.create
+item/v1/CustomDamageHandler.damage -> item/v1/CustomDamageHandler.hurtAndBreak
+item/v1/EquipmentSlotProvider.getPreferredEquipmentSlot -> item/v1/EquipmentSlotProvider.getEquipmentSlotForItem
+itemgroup/v1/FabricItemGroupEntries.addAfter -> creativetab/v1/FabricCreativeModeTabOutput.insertAfter
+itemgroup/v1/FabricItemGroupEntries.addBefore -> creativetab/v1/FabricCreativeModeTabOutput.insertBefore
+itemgroup/v1/ItemGroupEvents.modifyEntriesEvent -> creativetab/v1/CreativeModeTabEvents.modifyOutputEvent
+itemgroup/v1/ItemGroupEvents.MODIFY_ENTRIES_ALL -> creativetab/v1/CreativeModeTabEvents.MODIFY_OUTPUT_ALL
+itemgroup/v1/ItemGroupEvents$ModifyEntries.modifyEntries -> creativetab/v1/CreativeModeTabEvents$ModifyOutput.modifyOutput
+itemgroup/v1/ItemGroupEvents$ModifyEntriesAll.modifyEntries -> creativetab/v1/CreativeModeTabEvents$ModifyOutputAll.modifyOutput
+lookup/v1/block/BlockApiCache.getWorld -> lookup/v1/block/BlockApiCache.getLevel
+loot/v3/FabricLootPoolBuilder.with -> loot/v3/FabricLootPoolBuilder.add
+loot/v3/FabricLootPoolBuilder.conditionally -> loot/v3/FabricLootPoolBuilder.when
+networking/v1/PayloadTypeRegistry.configurationC2S -> networking/v1/PayloadTypeRegistry.serverboundConfiguration
+networking/v1/PayloadTypeRegistry.configurationS2C -> networking/v1/PayloadTypeRegistry.clientboundConfiguration
+networking/v1/PayloadTypeRegistry.playC2S -> networking/v1/PayloadTypeRegistry.serverboundPlay
+networking/v1/PayloadTypeRegistry.playS2C -> networking/v1/PayloadTypeRegistry.clientboundPlay
+networking/v1/PlayerLookup.world -> networking/v1/PlayerLookup.level
+networking/v1/ServerConfigurationNetworking.createS2CPacket -> networking/v1/ServerConfigurationNetworking.createClientboundPacket
+networking/v1/ServerConfigurationNetworking$Context.networkHandler -> networking/v1/ServerConfigurationNetworking$Context.packetListener
+networking/v1/ServerPlayNetworking.createS2CPacket -> networking/v1/ServerPlayNetworking.createClientboundPacket
+object/builder/v1/block/entity/FabricBlockEntityType.addSupportedBlock -> object/builder/v1/block/entity/FabricBlockEntityType.addValidBlock
+object/builder/v1/entity/FabricEntityType$Builder$Mob.spawnRestriction -> object/builder/v1/entity/FabricEntityType$Builder$Mob.spawnPlacement
+recipe/v1/ingredient/CustomIngredient.getMatchingItems -> recipe/v1/ingredient/CustomIngredient.items
+recipe/v1/ingredient/CustomIngredient.toDisplay -> recipe/v1/ingredient/CustomIngredient.display
+recipe/v1/ingredient/CustomIngredientSerializer.getPacketCodec -> recipe/v1/ingredient/CustomIngredientSerializer.getStreamCodec
+registry/FlammableBlockRegistry$Entry.getBurnChance -> registry/FlammableBlockRegistry$Entry.getIgniteOdds
+registry/FlammableBlockRegistry$Entry.getSpreadChance -> registry/FlammableBlockRegistry$Entry.getBurnOdds
+registry/LandPathNodeTypesRegistry.getPathNodeType -> registry/LandPathTypeRegistry.getPathType
+registry/LandPathNodeTypesRegistry.getPathNodeTypeProvider -> registry/LandPathTypeRegistry.getPathTypeProvider
+registry/LandPathNodeTypesRegistry$DynamicPathNodeTypeProvider.getPathNodeType -> registry/LandPathTypeRegistry$DynamicPathTypeProvider.getPathType
+registry/LandPathNodeTypesRegistry$StaticPathNodeTypeProvider.getPathNodeType -> registry/LandPathTypeRegistry$StaticPathTypeProvider.getPathType
+registry/OxidizableBlocksRegistry.registerOxidizableBlockPair -> registry/OxidizableBlocksRegistry.registerNextStage
+registry/OxidizableBlocksRegistry.registerWaxableBlockPair -> registry/OxidizableBlocksRegistry.registerWaxable
+registry/VillagerInteractionRegistries.registerCollectable -> registry/VillagerInteractionRegistries.registerGatherableItem
+renderer/v1/mesh/MutableQuadView.renderLayer -> client/renderer/v1/mesh/MutableQuadView.chunkLayer
+renderer/v1/mesh/MutableQuadView.glint -> client/renderer/v1/mesh/MutableQuadView.foilType
+renderer/v1/mesh/QuadEmitter.renderLayer -> client/renderer/v1/mesh/QuadEmitter.chunkLayer
+renderer/v1/mesh/QuadEmitter.glint -> client/renderer/v1/mesh/QuadEmitter.foilType
+renderer/v1/mesh/QuadView.renderLayer -> client/renderer/v1/mesh/QuadView.chunkLayer
+renderer/v1/mesh/QuadView.glint -> client/renderer/v1/mesh/QuadView.foilType
+resource/v1/DataResourceLoader.registerReloader -> resource/v1/DataResourceLoader.registerReloadListener
+resource/v1/ResourceLoader.registerReloader -> resource/v1/ResourceLoader.registerReloadListener
+resource/v1/ResourceLoader.addReloaderOrdering -> resource/v1/ResourceLoader.addListenerOrdering
+resource/v1/ResourceLoader.RELOADER_REGISTRY_LOOKUP_KEY -> resource/v1/ResourceLoader.REGISTRY_LOOKUP_KEY
+resource/v1/ResourceLoader.RELOADER_FEATURE_SET_KEY -> resource/v1/ResourceLoader.FEATURE_FLAG_SET_KEY
+screenhandler/v1/ExtendedScreenHandlerType.getPacketCodec -> menu/v1/ExtendedMenuType.getStreamCodec
+serialization/v1/view/FabricReadView.keys -> serialization/v1/value/FabricValueInput.keySet
+transfer/v1/fluid/FluidVariant.getRegistryEntry -> transfer/v1/fluid/FluidVariant.typeHolder
+transfer/v1/fluid/FluidVariant.withComponentChanges -> transfer/v1/fluid/FluidVariant.withComponents
+transfer/v1/fluid/FluidVariantAttributeHandler.getLuminance -> transfer/v1/fluid/FluidVariantAttributeHandler.getLightEmission
+transfer/v1/fluid/base/SingleFluidStorage.readData -> transfer/v1/fluid/base/SingleFluidStorage.readValue
+transfer/v1/fluid/base/SingleFluidStorage.writeData -> transfer/v1/fluid/base/SingleFluidStorage.writeValue
+transfer/v1/item/ItemVariant.getRegistryEntry -> transfer/v1/item/ItemVariant.typeHolder
+transfer/v1/item/ItemVariant.withComponentChanges -> transfer/v1/item/ItemVariant.withComponents
+transfer/v1/item/base/SingleItemStorage.readData -> transfer/v1/item/base/SingleItemStorage.readValue
+transfer/v1/item/base/SingleItemStorage.writeData -> transfer/v1/item/base/SingleItemStorage.writeValue
+transfer/v1/storage/StorageUtil.calculateComparatorOutput -> transfer/v1/storage/StorageUtil.getRedstoneSignal
+transfer/v1/storage/TransferVariant.getComponents -> transfer/v1/storage/TransferVariant.getComponentsPatch
+transfer/v1/storage/TransferVariant.getComponentMap -> transfer/v1/storage/TransferVariant.getComponents
+transfer/v1/storage/TransferVariant.withComponentChanges -> transfer/v1/storage/TransferVariant.withComponents
+transfer/v1/storage/base/SingleVariantStorage.readData -> transfer/v1/storage/base/SingleVariantStorage.readValue
+transfer/v1/storage/base/SingleVariantStorage.writeData -> transfer/v1/storage/base/SingleVariantStorage.writeValue
+override client/event/lifecycle/v1/ClientWorldEvents$AfterClientWorldChange.afterWorldChange <- client/event/lifecycle/v1/ClientLevelEvents$AfterClientLevelChange.afterLevelChange
+override client/particle/v1/ParticleRenderEvents$AllowBlockDustTint.allowBlockDustTint <- client/particle/v1/ParticleRenderEvents$AllowTerrainParticleTint.allowTerrainParticleTint
+override client/rendering/v1/EntityModelLayerRegistry$TexturedModelDataProvider.createModelData <- client/rendering/v1/ModelLayerRegistry$TexturedLayerDefinitionProvider.createLayerDefinition
+override client/rendering/v1/LivingEntityFeatureRendererRegistrationCallback.registerRenderers <- client/rendering/v1/LivingEntityRenderLayerRegistrationCallback.registerLayers
+override client/rendering/v1/TooltipComponentCallback.getComponent <- client/rendering/v1/ClientTooltipComponentCallback.getClientComponent
+override entity/event/v1/ServerEntityWorldChangeEvents$AfterEntityChange.afterChangeWorld <- entity/event/v1/ServerEntityLevelChangeEvents$AfterEntityChange.afterChangeLevel
+override entity/event/v1/ServerEntityWorldChangeEvents$AfterPlayerChange.afterChangeWorld <- entity/event/v1/ServerEntityLevelChangeEvents$AfterPlayerChange.afterChangeLevel
+override event/lifecycle/v1/ServerWorldEvents$Load.onWorldLoad <- event/lifecycle/v1/ServerLevelEvents$Load.onLevelLoad
+override event/lifecycle/v1/ServerWorldEvents$Unload.onWorldUnload <- event/lifecycle/v1/ServerLevelEvents$Unload.onLevelUnload
+override item/v1/CustomDamageHandler.damage <- item/v1/CustomDamageHandler.hurtAndBreak
+override item/v1/EquipmentSlotProvider.getPreferredEquipmentSlot <- item/v1/EquipmentSlotProvider.getEquipmentSlotForItem
+override itemgroup/v1/ItemGroupEvents$ModifyEntries.modifyEntries <- creativetab/v1/CreativeModeTabEvents$ModifyOutput.modifyOutput
+override itemgroup/v1/ItemGroupEvents$ModifyEntriesAll.modifyEntries <- creativetab/v1/CreativeModeTabEvents$ModifyOutputAll.modifyOutput
+override recipe/v1/ingredient/CustomIngredient.getMatchingItems <- recipe/v1/ingredient/CustomIngredient.items
+override recipe/v1/ingredient/CustomIngredientSerializer.getPacketCodec <- recipe/v1/ingredient/CustomIngredientSerializer.getStreamCodec
+override registry/LandPathNodeTypesRegistry$DynamicPathNodeTypeProvider.getPathNodeType <- registry/LandPathTypeRegistry$DynamicPathTypeProvider.getPathType
+override registry/LandPathNodeTypesRegistry$StaticPathNodeTypeProvider.getPathNodeType <- registry/LandPathTypeRegistry$StaticPathTypeProvider.getPathType
+override transfer/v1/fluid/FluidVariantAttributeHandler.getLuminance <- transfer/v1/fluid/FluidVariantAttributeHandler.getLightEmission
+class net/fabricmc/fabric/api/client/rendering/v1/HudRenderCallback -> shims/HudCallback
+HudRenderCallback.EVENT -> shims/FabricHud.event()
+EntityRendererRegistry.register -> EntityRenderers.register(EntityType, EntityRendererProvider)
+EntityRendererRegistry.register -> EntityRenderers.register(Registry, EntityType, EntityRendererProvider)
+client/rendering/v1/BlockEntityRendererRegistry.register -> BlockEntityRenderers.register(BlockEntityType, BlockEntityRendererProvider)
+client/rendering/v1/BlockEntityRendererRegistry.register -> BlockEntityRenderers.register(WritableRegistry, BlockEntityType, BlockEntityRendererProvider)
+StrippableBlockRegistry.register(Block, Block) -> BlockTransformerHelper.registerStripping(Block, Block)
+FlattenableBlockRegistry.register(Block, BlockState) -> BlockTransformerHelper.registerFlattening(Block, BlockState)
+TillableBlockRegistry.register(Block, java/util/function/Predicate, BlockState) -> BlockTransformerHelper.registerTilling(Block, BlockState)
+blockrenderlayer/v1/BlockRenderLayerMap.putBlock -> nothing
+blockrenderlayer/v1/BlockRenderLayerMap.putBlocks -> nothing
+client/rendering/v1/BlockRenderLayerMap.putBlock -> nothing
+client/rendering/v1/BlockRenderLayerMap.putBlocks -> nothing
+
 # ---------------------------------------------------------------- Forge and NeoForge
 guard net/neoforged/bus/api/IEventBus.register(Object)
 guard net/neoforged/bus/api/IEventBus.addListener

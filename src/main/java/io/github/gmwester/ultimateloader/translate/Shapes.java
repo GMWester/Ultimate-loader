@@ -422,6 +422,15 @@ final class Shapes {
         mv.visitTypeInsn(Opcodes.CHECKCAST, type.getInternalName());
     }
 
+    /** Leaves something to go on with where a value is gone: what the rules say, or nothing. */
+    void instead(MethodVisitor mv, Type type) {
+        if (!canMake(type)) {
+            empty(mv, type);
+            return;
+        }
+        write(mv, rules.otherwise(type.getInternalName()), new Type[0], type, use -> { });
+    }
+
     /** Whether something can be given for a type where nobody has one. */
     boolean canMake(Type type) {
         return type.getSort() == Type.OBJECT && rules != null && rules.otherwise(type.getInternalName()) != null;

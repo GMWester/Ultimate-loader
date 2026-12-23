@@ -27,7 +27,7 @@ import java.util.zip.ZipFile;
  * the files of the game's libraries.
  */
 public final class RuleCheck {
-    private static final class Game {
+    static final class Game {
         final GameIndex index;
         final McVersion version;
 
