@@ -44,8 +44,8 @@ key of their own**, and Prism's key is only for Prism:
 
 1. Register an application at [entra.microsoft.com](https://entra.microsoft.com) for personal Microsoft accounts, as a
    public client that allows the device code flow.
-2. Ask Microsoft to let it use Minecraft's services at [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid). This
-   can take a while.
+2. Ask Mojang to let it use Minecraft's services. The form is in the article "Java Edition Game Service API Review" on
+   [help.minecraft.net](https://help.minecraft.net). They check every new launcher by hand, so this can take a while.
 3. Build with `-DLauncher_MSA_CLIENT_ID=<your application id>`, or write it into the launcher's settings under
    Services.
 
