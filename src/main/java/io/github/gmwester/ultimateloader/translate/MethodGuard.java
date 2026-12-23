@@ -28,8 +28,13 @@ final class MethodGuard {
     private final String helper;
     private final String modId;
     private final Notes notes;
+    private final io.github.gmwester.ultimateloader.translate.Rules duties;
+    private final Shapes shapes;
 
-    MethodGuard(final Map<String, ClassNode> nodes, final Map<String, byte[]> written, GameIndex host, String helper, String modId, Notes notes) {
+    MethodGuard(final Map<String, ClassNode> nodes, final Map<String, byte[]> written, GameIndex host, String helper, String modId, Notes notes,
+            io.github.gmwester.ultimateloader.translate.Rules rules, Shapes shapes) {
+        this.duties = rules;
+        this.shapes = shapes;
         this.own = nodes.keySet();
         this.helper = helper;
         this.modId = modId;
@@ -83,6 +88,18 @@ final class MethodGuard {
             if (index.get("java/lang/Object").methods.containsKey(method.name + method.desc)) continue;
             MethodNode body = new MethodNode(ACC_PUBLIC, method.name, method.desc, null, null);
             Type result = Type.getReturnType(method.desc);
+            io.github.gmwester.ultimateloader.translate.Rules.Use by = duties == null ? null : duties.duty(method.owner.name, method.name, method.desc);
+            if (by != null) {
+                Type[] takes = Type.getArgumentTypes(method.desc);
+                Type[] have = new Type[takes.length + 1];
+                have[0] = Type.getObjectType(node.name);
+                System.arraycopy(takes, 0, have, 1, takes.length);
+                shapes.write(body, by, have, result, use -> { });
+                body.visitInsn(result.getOpcode(IRETURN));
+                body.visitMaxs(8, 1 + Type.getArgumentsAndReturnSizes(method.desc) / 4);
+                node.methods.add(body);
+                continue;
+            }
             Shapes.empty(body, result);
             body.visitInsn(result.getOpcode(IRETURN));
             body.visitMaxs(2, 1 + Type.getArgumentsAndReturnSizes(method.desc) / 4);

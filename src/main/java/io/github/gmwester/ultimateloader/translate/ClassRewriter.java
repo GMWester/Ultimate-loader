@@ -91,6 +91,7 @@ public final class ClassRewriter extends Remapper {
     private final class OwnClasses implements GameIndex.Outlines {
         @Override
         public ClassInfo outline(String name) {
+            if (rules != null && name.startsWith(shapes.place())) return rules.shims().outline(Shims.PLACE + name.substring(shapes.place().length()), shapes.place());
             ClassInfo old = own.contains(name) ? before.get(name)
                     : standIns.isStandIn(name) && source != null ? source.get(name.substring(home.length())) : null;
             if (old == null) return null;
@@ -150,12 +151,17 @@ public final class ClassRewriter extends Remapper {
             }
         }
         result.putAll(standIns.write(source, wide, shapes));
-        MethodGuard guard = new MethodGuard(nodes, result, host, helper, modId, notes);
+        MethodGuard guard = new MethodGuard(nodes, result, host, helper, modId, notes, rules, shapes);
         for (ClassNode node : nodes.values()) {
             guard.check(node);
             ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             node.accept(writer);
             result.put(node.name, writer.toByteArray());
+        }
+        if (rules != null) {
+            Set<String> needed = new java.util.TreeSet<>();
+            for (String shim : shapes.shims) rules.shims().addNeeded(shim, needed);
+            for (String shim : needed) result.put(shapes.place() + shim.substring(Shims.PLACE.length()), rules.shims().write(shim, shapes.place(), open));
         }
         result.put(helper, helperClass());
         return new Rewritten(result, open);
@@ -185,7 +191,7 @@ public final class ClassRewriter extends Remapper {
         String there = names.cls(name);
         if (there != null && !isLostLibrary(name, there)) return there;
         String instead = rules == null ? null : rules.cls(name);
-        if (instead != null) return instead;
+        if (instead != null) return shapes.at(instead);
         if (quiet) return OBJECT;
         notes.add(Notes.Kind.CLASS, name);
         return standIns.nameFor(name);
@@ -195,6 +201,16 @@ public final class ClassRewriter extends Remapper {
     private boolean isLostLibrary(String name, String there) {
         return source != null && name.equals(there) && !name.startsWith("net/minecraft/") && !name.startsWith("com/mojang/")
                 && !GameIndex.isJavas(name) && !standIns.isStandIn(name) && host.get(name) == null && source.get(name) != null;
+    }
+
+    /** Whether a rule names another class for one that is gone. Its members are looked for there under the same names. */
+    private boolean isReplaced(String name) {
+        return rules != null && rules.cls(name) != null && (names.cls(name) == null || isLostLibrary(name, names.cls(name)));
+    }
+
+    private Target method(String from, String method, String desc) {
+        Target there = names.method(from, method, desc);
+        return (there == null || there.owner.equals(from)) && isReplaced(from) ? new Target(map(from), method, mapMethodDesc(desc)) : there;
     }
 
     /** Type notes for reflection. Something missing in there is no reason to put up a stand-in. */
@@ -314,6 +330,8 @@ public final class ClassRewriter extends Remapper {
         private boolean itf;
         private final Set<String> declared = new HashSet<>();
         private final List<String[]> forwards = new ArrayList<>();
+        /** A rule, and the name and shape of the method of the mod it is for. */
+        private final List<Object[]> successors = new ArrayList<>();
         private final Map<String, String> added = new HashMap<>();
         /** Methods that code outside the mod calls, by new name + desc. */
         private final Set<String> entered = new HashSet<>();
@@ -379,6 +397,9 @@ public final class ClassRewriter extends Remapper {
                 if (there != null && there.isFinal()) open(there);
             }
             if (canOverride && (above != null || isAnswer(newName, newDesc))) entered.add(newName + newDesc);
+            if (above == GONE && rules != null) {
+                for (Rules.Instead instead : rules.successors(outside(name, method + desc, true), method, desc)) successors.add(new Object[] {instead, newName, newDesc});
+            }
             MethodVisitor mv = cv.visitMethod(access, newName, newDesc, mapSignature(signature, false), exceptions == null ? null : mapTypes(exceptions));
             return new Body(mv, method);
         }
@@ -387,6 +408,10 @@ public final class ClassRewriter extends Remapper {
         public void visitEnd() {
             for (String[] forward : forwards) {
                 if (declared.add(forward[0] + forward[2])) forward(forward[0], forward[1], forward[2]);
+            }
+            for (Object[] successor : successors) {
+                Rules.Use now = ((Rules.Instead) successor[0]).method;
+                if (declared.add(now.name + now.desc)) succeed((Rules.Instead) successor[0], (String) successor[1], (String) successor[2]);
             }
             super.visitEnd();
             for (MethodNode method : node.methods) findLater(method);
@@ -442,6 +467,51 @@ public final class ClassRewriter extends Remapper {
             shapes.push(mv, arguments(newDesc), 1, arguments(desc));
             mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
             shapes.convert(mv, Type.getReturnType(desc), result);
+            mv.visitInsn(result.getOpcode(IRETURN));
+            mv.visitMaxs(0, 0);
+            mv.visitEnd();
+            notes.add(Notes.Kind.FITTED, name + "." + method + desc);
+        }
+
+        /** The game calls another method now. It gets one that asks what the mod wrote, and the parent class when that has no answer. */
+        private void succeed(Rules.Instead instead, String method, String desc) {
+            Rules.Use now = instead.method;
+            Type[] takes = arguments(now.desc);
+            Type result = Type.getReturnType(now.desc);
+            Type[] wants = arguments(desc);
+            List<Type> have = new ArrayList<>(java.util.Arrays.asList(takes));
+            MethodVisitor mv = cv.visitMethod(ACC_PUBLIC | ACC_SYNTHETIC, now.name, now.desc, null, null);
+            mv.visitCode();
+            int free = 1;
+            for (Type type : takes) free += type.getSize();
+            for (Rules.Use value : instead.with) {
+                write(mv, value, new Type[0], shapes.result(value));
+                mv.visitVarInsn(ASTORE, free++);
+                have.add(shapes.result(value));
+            }
+            mv.visitVarInsn(ALOAD, 0);
+            shapes.push(mv, have.toArray(new Type[0]), 1, wants);
+            mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            shapes.convert(mv, Type.getReturnType(desc), result);
+            MemberInfo parent = itf ? null : wide.method(newSuper, now.name, now.desc);
+            if (parent != null && !parent.isAbstract() && !parent.owner.isInterface() && result.getSort() == Type.OBJECT) {
+                Label answered = new Label();
+                mv.visitInsn(DUP);
+                mv.visitJumpInsn(IFNONNULL, answered);
+                mv.visitInsn(POP);
+                mv.visitVarInsn(ALOAD, 0);
+                int local = 1;
+                for (Type type : takes) {
+                    mv.visitVarInsn(type.getOpcode(ILOAD), local);
+                    local += type.getSize();
+                }
+                mv.visitMethodInsn(INVOKESPECIAL, newSuper, now.name, now.desc, false);
+                mv.visitLabel(answered);
+                List<Object> locals = new ArrayList<>();
+                locals.add(name);
+                for (Type type : have) locals.add(frameType(type));
+                mv.visitFrame(F_FULL, locals.size(), locals.toArray(), 1, new Object[] {result.getInternalName()});
+            }
             mv.visitInsn(result.getOpcode(IRETURN));
             mv.visitMaxs(0, 0);
             mv.visitEnd();
@@ -610,7 +680,7 @@ public final class ClassRewriter extends Remapper {
                 standIns.usedMethod(from, isStatic, isInterface, method, newDesc);
                 return new Call(opcode, there, method, newDesc, isInterface, false);
             }
-            Target target = names.method(from, method, desc);
+            Target target = method(from, method, desc);
             MemberInfo found = target == null ? null : wide.method(there, target.name, newDesc);
             if (found == null || found.isStatic() != isStatic) {
                 Call instead = opcode == INVOKESPECIAL ? null : instead(isStatic, there, from, method, desc, newDesc);
@@ -671,7 +741,7 @@ public final class ClassRewriter extends Remapper {
                 for (int from : shapes.match(have, need)) empty += from < 0 ? 1 : 0;
                 int unused = have.length - need.length;
                 for (Rules.Use next : use.then) {
-                    Type[] more = next.kind == Rules.Use.Kind.FIELD ? new Type[0] : arguments(next.desc);
+                    Type[] more = next.kind == Rules.Use.Kind.FIELD ? new Type[0] : arguments(shapes.at(next.desc));
                     for (int from : shapes.match(have, more)) empty += from < 0 ? 1 : 0;
                     unused -= more.length;
                 }
@@ -685,41 +755,15 @@ public final class ClassRewriter extends Remapper {
         }
 
         private Type[] needed(Rules.Use use) {
-            if (use.kind == Rules.Use.Kind.NOTHING || use.kind == Rules.Use.Kind.SELF) return new Type[0];
-            Type self = Type.getObjectType(use.owner);
-            if (use.kind == Rules.Use.Kind.FIELD) return use.member.isStatic() ? new Type[0] : new Type[] {self};
-            Type[] takes = arguments(use.desc);
-            return use.kind == Rules.Use.Kind.NEW || use.member.isStatic() ? takes : join(new Type[] {self}, takes);
+            return shapes.needed(use);
         }
 
         private void write(MethodVisitor mv, Rules.Use use, Type[] have, Type result) {
-            if (use.kind == Rules.Use.Kind.NOTHING) {
-                Shapes.empty(mv, result);
-                return;
-            }
-            if (use.kind == Rules.Use.Kind.SELF) {
-                mv.visitVarInsn(have[0].getOpcode(ILOAD), 0);
-                shapes.convert(mv, have[0], result);
-                return;
-            }
-            open(use);
-            if (use.kind == Rules.Use.Kind.NEW) {
-                mv.visitTypeInsn(NEW, use.owner);
-                mv.visitInsn(DUP);
-            }
-            shapes.push(mv, have, 0, needed(use));
-            Type last = shapes.call(mv, use);
-            for (Rules.Use next : use.then) {
-                open(next);
-                if (!next.member.isStatic()) shapes.convert(mv, last, Type.getObjectType(next.owner));
-                else Shapes.drop(mv, last);
-                if (next.kind != Rules.Use.Kind.FIELD) shapes.push(mv, have, 0, arguments(next.desc));
-                last = shapes.call(mv, next);
-            }
-            shapes.convert(mv, last, result);
+            shapes.write(mv, use, have, result, this::open);
         }
 
         private void open(Rules.Use use) {
+            if (use.owner.startsWith(Shims.PLACE)) return;
             ClassInfo owner = wide.get(use.owner);
             openClass(owner);
             MemberInfo there = owner == null ? null : use.kind == Rules.Use.Kind.FIELD ? owner.fields.get(use.name) : owner.methods.get(use.name + use.desc);
@@ -925,6 +969,7 @@ public final class ClassRewriter extends Remapper {
                     return;
                 }
                 Target target = names.field(from, field, desc);
+                if (target == null && isReplaced(from)) target = new Target(map(from), field, type);
                 MemberInfo found = null;
                 if (target != null) {
                     for (ClassInfo above : wide.lineage(there)) {
@@ -991,7 +1036,7 @@ public final class ClassRewriter extends Remapper {
                     standIns.usedMethod(itfOwner, false, true, method, newDesc);
                     return method;
                 }
-                Target target = names.method(outside(itfOwner, method + desc, true), method, desc);
+                Target target = method(outside(itfOwner, method + desc, true), method, desc);
                 MemberInfo found = target == null ? null : wide.method(there, target.name, newDesc);
                 if (found == null && target != null) found = wide.method(there, target.name, target.desc);
                 if (found == null || !found.isAbstract()) found = onlyAbstract(there);
@@ -1073,6 +1118,17 @@ public final class ClassRewriter extends Remapper {
     }
 
     /** Writes code so that a failure in it is noted and followed by something else. Both parts have to return. */
+    private static Object frameType(Type type) {
+        switch (type.getSort()) {
+            case Type.LONG: return LONG;
+            case Type.DOUBLE: return DOUBLE;
+            case Type.FLOAT: return FLOAT;
+            case Type.ARRAY:
+            case Type.OBJECT: return type.getInternalName();
+            default: return INTEGER;
+        }
+    }
+
     private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, Runnable attempt, Runnable otherwise) {
         Label start = new Label();
         Label end = new Label();
@@ -1083,16 +1139,7 @@ public final class ClassRewriter extends Remapper {
         if ((version & 0xFFFF) >= V1_6) {
             List<Object> types = new ArrayList<>();
             if (self != null) types.add(self);
-            for (Type type : locals) {
-                switch (type.getSort()) {
-                    case Type.LONG: types.add(LONG); break;
-                    case Type.DOUBLE: types.add(DOUBLE); break;
-                    case Type.FLOAT: types.add(FLOAT); break;
-                    case Type.ARRAY:
-                    case Type.OBJECT: types.add(type.getInternalName()); break;
-                    default: types.add(INTEGER);
-                }
-            }
+            for (Type type : locals) types.add(frameType(type));
             mv.visitFrame(F_FULL, types.size(), types.toArray(), 1, new Object[] {"java/lang/Throwable"});
         }
         mv.visitLdcInsn(modId);

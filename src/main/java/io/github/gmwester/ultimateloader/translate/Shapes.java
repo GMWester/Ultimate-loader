@@ -14,6 +14,8 @@ final class Shapes {
     private final GameIndex index;
     private final String helper;
     private Rules rules;
+    /** Helpers the mod turned out to need. */
+    final java.util.Set<String> shims = new java.util.TreeSet<>();
 
     /** @param helper what {@link io.github.gmwester.ultimateloader.runtime.Gone} is called inside the mod */
     Shapes(GameIndex index, String helper) {
@@ -128,18 +130,79 @@ final class Shapes {
         }
     }
 
+    /** Where helpers go inside the mod. */
+    String place() {
+        return helper.substring(0, helper.lastIndexOf('/') + 1) + "shims/";
+    }
+
+    /** A name or type with helpers under the name they have inside the mod. */
+    String at(String text) {
+        for (int i = text.indexOf(Shims.PLACE); i >= 0; i = text.indexOf(Shims.PLACE, i + 1)) {
+            int end = text.indexOf(';', i);
+            shims.add(text.substring(i, end < 0 ? text.length() : end));
+        }
+        return text.replace(Shims.PLACE, place());
+    }
+
+    /** What is left when the whole chain is done. */
+    Type result(Rules.Use use) {
+        return Type.getType(at((use.then.isEmpty() ? use : use.then.get(use.then.size() - 1)).gives().getDescriptor()));
+    }
+
+    Type[] needed(Rules.Use use) {
+        if (use.kind == Rules.Use.Kind.NOTHING || use.kind == Rules.Use.Kind.SELF) return new Type[0];
+        Type self = Type.getObjectType(at(use.owner));
+        if (use.kind == Rules.Use.Kind.FIELD) return use.member.isStatic() ? new Type[0] : new Type[] {self};
+        Type[] takes = Type.getArgumentTypes(at(use.desc));
+        if (use.isStatic()) return takes;
+        Type[] all = new Type[takes.length + 1];
+        all[0] = self;
+        System.arraycopy(takes, 0, all, 1, takes.length);
+        return all;
+    }
+
+    /** Writes a call to what a rule names, with the arguments found in local variables. */
+    void write(MethodVisitor mv, Rules.Use use, Type[] have, Type result, java.util.function.Consumer<Rules.Use> opener) {
+        if (use.kind == Rules.Use.Kind.NOTHING) {
+            empty(mv, result);
+            return;
+        }
+        if (use.kind == Rules.Use.Kind.SELF) {
+            mv.visitVarInsn(have[0].getOpcode(Opcodes.ILOAD), 0);
+            convert(mv, have[0], result);
+            return;
+        }
+        opener.accept(use);
+        if (use.kind == Rules.Use.Kind.NEW) {
+            mv.visitTypeInsn(Opcodes.NEW, at(use.owner));
+            mv.visitInsn(Opcodes.DUP);
+        }
+        push(mv, have, 0, needed(use));
+        Type last = call(mv, use);
+        for (Rules.Use next : use.then) {
+            opener.accept(next);
+            if (!next.member.isStatic()) convert(mv, last, Type.getObjectType(at(next.owner)));
+            else drop(mv, last);
+            if (next.kind != Rules.Use.Kind.FIELD) push(mv, have, 0, Type.getArgumentTypes(at(next.desc)));
+            last = call(mv, next);
+        }
+        convert(mv, last, result);
+    }
+
     /** Calls a method or reads a field with everything it needs on the stack already. Returns what is there afterwards. */
     Type call(MethodVisitor mv, Rules.Use use) {
-        ClassInfo owner = index.get(use.owner);
+        String name = at(use.owner);
+        String desc = at(use.desc);
+        ClassInfo owner = index.get(name);
         boolean itf = owner != null && owner.isInterface();
         if (use.kind == Rules.Use.Kind.FIELD) {
-            mv.visitFieldInsn(use.member.isStatic() ? Opcodes.GETSTATIC : Opcodes.GETFIELD, use.owner, use.name, use.desc);
+            mv.visitFieldInsn(use.member.isStatic() ? Opcodes.GETSTATIC : Opcodes.GETFIELD, name, use.name, desc);
         } else if (use.kind == Rules.Use.Kind.NEW) {
-            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, use.owner, "<init>", use.desc, false);
+            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, name, "<init>", desc, false);
         } else {
-            mv.visitMethodInsn(use.member.isStatic() ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, use.owner, use.name, use.desc, itf);
+            mv.visitMethodInsn(use.member.isStatic() ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, name, use.name, desc, itf);
         }
-        return use.gives();
+        return Type.getType(at(use.gives().getDescriptor()));
     }
 
     private static void number(MethodVisitor mv, Type from, Type to) {

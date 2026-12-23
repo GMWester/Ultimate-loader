@@ -79,6 +79,22 @@ public final class Rules {
     /** By the two types with a {@code >} in between, in the host's names. */
     private final Map<String, Use> conversions = new HashMap<>();
     private final Set<String> guarded = new java.util.HashSet<>();
+    /** New duties the game has for a class, and what does them for a mod that knows nothing about them. */
+    private final Map<String, Use> duties = new HashMap<>();
+    /** Methods the game no longer calls, and what it calls instead. */
+    private final Map<String, List<Instead>> successors = new HashMap<>();
+    private Shims.On shims;
+
+    /** A method the game calls where it used to call another one that mods have written. */
+    static final class Instead {
+        final Use method;
+        /** Values for what the old method took and the new one does not. */
+        final List<Use> with = new ArrayList<>();
+
+        Instead(Use method) {
+            this.method = method;
+        }
+    }
 
     private Rules() {}
 
@@ -93,15 +109,19 @@ public final class Rules {
 
     /** The shipped rules for one pair of games. */
     public static Rules load(Set<String> oldNames, GameIndex old, NameMap toOld, Set<String> newNames, GameIndex now, NameMap toNew) {
-        return parse(shipped(), oldNames, old, toOld, newNames, now, toNew);
+        return parse(shipped(), Shims.shipped(), oldNames, old, toOld, newNames, now, toNew);
     }
 
     /**
      * @param toOld from Mojang's names for the old game to the names the mod uses
      * @param toNew from Mojang's names for the new game to the names the host uses
      */
-    static Rules parse(String text, Set<String> oldNames, GameIndex old, NameMap toOld, Set<String> newNames, GameIndex now, NameMap toNew) {
+    static Rules parse(String text, Shims shims, Set<String> oldNames, GameIndex old, NameMap toOld, Set<String> gameNames, GameIndex game, NameMap toNew) {
         Rules rules = new Rules();
+        GameIndex now = new GameIndex(game.asSource(), shims);
+        Set<String> newNames = new java.util.HashSet<>(gameNames);
+        newNames.addAll(shims.names());
+        rules.shims = shims.new On(now, toNew);
         Map<String, List<String>> oldShort = byShortName(oldNames);
         Map<String, List<String>> newShort = byShortName(newNames);
         int number = 0;
@@ -114,6 +134,19 @@ public final class Rules {
             Side after = new Side(newShort, now, toNew);
             if (rule.startsWith("guard ")) {
                 for (Use use : resolve(rule.substring(6).trim(), before, number)) rules.guarded.add(use.owner + "." + use.name + use.desc);
+                continue;
+            }
+            if (rule.startsWith("implement ")) {
+                String[] parts = rule.substring(10).split("->");
+                List<Use> by = parts.length != 2 ? Collections.<Use>emptyList() : rules.usable(resolve(parts[1].trim(), after, number));
+                if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
+                for (Use duty : by.isEmpty() ? by : resolve(parts[0].trim(), after, number)) rules.duties.put(duty.owner + "." + duty.name + duty.desc, by.get(0));
+                continue;
+            }
+            if (rule.startsWith("override ")) {
+                String[] parts = rule.substring(9).split("<-");
+                if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
+                rules.override(parts[0].trim(), parts[1].split(" with "), before, after, number);
                 continue;
             }
             boolean both = rule.contains("<->");
@@ -171,7 +204,7 @@ public final class Rules {
         if (old == null || newNames.contains(old)) return;
         for (String option : to.split("\\|")) {
             String there = find(option.trim(), newShort);
-            if (there != null) {
+            if (there != null && (!there.startsWith(Shims.PLACE) || shims.works(there, "<clinit>", "()V") || !shims.has(there, "<clinit>"))) {
                 classes.put(toOld.cls(old), toNew.cls(there));
                 return;
             }
@@ -185,8 +218,45 @@ public final class Rules {
         String have = find(from, now.byShortName);
         String need = find(parts[0].trim(), now.byShortName);
         if (have == null || need == null) return;
-        List<Use> uses = resolve(parts[1].trim(), now, number);
+        List<Use> uses = usable(resolve(parts[1].trim(), now, number));
         if (!uses.isEmpty()) conversions.put(now.names.cls(have) + ">" + now.names.cls(need), uses.get(0));
+    }
+
+    private void override(String gone, String[] now, Side old, Side next, int number) {
+        for (Use method : resolve(now[0].trim(), next, number)) {
+            Instead instead = new Instead(method);
+            for (String value : now.length < 2 ? new String[0] : now[1].split(",")) instead.with.addAll(usable(resolve(value.trim(), next, number)));
+            for (Use left : resolve(gone, old, number)) successors.computeIfAbsent(left.owner + "." + left.name + left.desc, k -> new ArrayList<>()).add(instead);
+        }
+    }
+
+    /** Leaves out helpers that this version of the game has no use for. */
+    private List<Use> usable(List<Use> uses) {
+        List<Use> left = new ArrayList<>();
+        for (Use use : uses) {
+            boolean works = !isShim(use) || shims.works(use.member.owner.name, use.member.name, use.member.desc);
+            for (Use next : use.then) works &= !isShim(next) || shims.works(next.member.owner.name, next.member.name, next.member.desc);
+            if (works) left.add(use);
+        }
+        return left;
+    }
+
+    private static boolean isShim(Use use) {
+        return use.member != null && use.member.desc.startsWith("(") && use.member.owner.name.startsWith(Shims.PLACE);
+    }
+
+    Shims.On shims() {
+        return shims;
+    }
+
+    /** What does a duty the mod does not know of, or null. */
+    Use duty(String owner, String name, String desc) {
+        return duties.get(owner + "." + name + desc);
+    }
+
+    /** What the game calls now instead of a method that mods may have written. */
+    List<Instead> successors(String owner, String name, String desc) {
+        return successors.getOrDefault(owner + "." + name + desc, Collections.<Instead>emptyList());
     }
 
     /** How to turn one type into another, or null. */
@@ -204,7 +274,7 @@ public final class Rules {
         for (String option : to.split("\\|")) {
             if (option.trim().equals("nothing")) uses.add(NOTHING);
             else if (option.trim().equals("this")) uses.add(SELF);
-            else uses.addAll(resolve(option.trim(), now, number));
+            else uses.addAll(usable(resolve(option.trim(), now, number)));
         }
         if (uses.isEmpty()) return;
         for (Use left : resolve(from, old, number)) {

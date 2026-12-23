@@ -17,18 +17,25 @@ import org.junit.jupiter.api.io.TempDir;
 class RulesTest {
     @TempDir Path dir;
     private Notes notes;
+    private java.util.Set<String> open;
 
     private Object play(String[] oldGame, String[] newGame, String rules, String mod) throws Exception {
+        return play(oldGame, newGame, rules, mod, new Shims(new HashMap<>()));
+    }
+
+    private Object play(String[] oldGame, String[] newGame, String rules, String mod, Shims shims) throws Exception {
         Map<String, byte[]> before = Sources.compile(oldGame);
         Map<String, byte[]> after = Sources.compile(newGame);
         JarSet oldJar = new JarSet(Jars.write(dir.resolve("old.jar"), Sources.entries(before)));
         JarSet newJar = new JarSet(Jars.write(dir.resolve("new.jar"), Sources.entries(after)));
         GameIndex from = new GameIndex(oldJar);
         GameIndex host = new GameIndex(newJar);
-        Rules parsed = Rules.parse(rules, oldJar.names(), from, new Chain(), newJar.names(), host, new Chain());
+        Rules parsed = Rules.parse(rules, shims, oldJar.names(), from, new Chain(), newJar.names(), host, new Chain());
         Map<String, byte[]> all = new HashMap<>(after);
-        all.putAll(new ClassRewriter("t", new AcrossNames(oldJar.names(), from, newJar.names(), host), from, host, notes = new Notes()).rules(parsed)
-                .rewrite(Sources.compile(before, mod)).classes);
+        Rewritten rewritten = new ClassRewriter("t", new AcrossNames(oldJar.names(), from, newJar.names(), host), from, host, notes = new Notes()).rules(parsed)
+                .rewrite(Sources.compile(before, mod));
+        all.putAll(rewritten.classes);
+        open = rewritten.open;
         ClassLoader loader = new ClassLoader(null) {
             @Override
             protected Class<?> findClass(String name) throws ClassNotFoundException {
@@ -111,9 +118,53 @@ class RulesTest {
     }
 
     @Test
+    void helpersWithLogicOfTheirOwn() throws Exception {
+        String[] before = {"package g; public class Tag { public String s = \"\"; }", "package g; public class Stack { public Tag getTag() { return null; } public Tag make() { return null; } }"};
+        String[] after = {"package g; public class Tag { public String s = \"\"; }", "package g; public class Data { private Tag tag; public Data(Tag t) { tag = t; } }",
+                "package g; public class Stack { private Object data; public Object get() { return data; } public void set(Object d) { data = d; } }"};
+        // Written against a sketch of the game in which nothing is closed.
+        Map<String, byte[]> sketch = Sources.compile(after[0], after[1].replace("private", "public"), after[2]);
+        String place = "package io.github.gmwester.ultimateloader.shims; ";
+        Shims shims = new Shims(Sources.compile(sketch, place + "public class Tags { public static g.Tag get(g.Stack s) { return s.get() == null ? null : ((g.Data) s.get()).tag; }"
+                        + " public static g.Tag make(g.Stack s) { if (get(s) == null) s.set(new g.Data(new g.Tag())); return Other.same(get(s)); } }",
+                place + "class Other { static g.Tag same(g.Tag t) { return t; } }"));
+        String rules = "Stack.getTag() -> shims/Tags.get(Stack)\nStack.make() -> shims/Tags.make(Stack)\n";
+        String mod = "public class Mod { public static Object run() { g.Stack s = new g.Stack(); boolean none = s.getTag() == null; s.make().s = \"kept\"; return none + s.getTag().s; } }";
+        // The field is closed, and the loader would open it. Here nobody does, so it has to be public to run.
+        assertThrows(java.lang.reflect.InvocationTargetException.class, () -> play(before, after, rules, mod, shims));
+        assertTrue(open.contains("g/Data.tag"), open.toString());
+        assertEquals("truekept", play(before, new String[] {after[0], after[1].replace("private", "public"), after[2]}, rules, mod, shims));
+        // In a game without the class the helper needs, the call is simply lost.
+        assertEquals("true-", play(before, new String[] {after[0], "package g; public class Stack { }"}, rules,
+                "public class Mod { public static Object run() { g.Stack s = new g.Stack(); return (s.getTag() == null) + \"-\"; } }", shims));
+    }
+
+    @Test
+    void wholeClassesAndNewDuties() throws Exception {
+        String[] before = {"package g; public class Lazy { public static Lazy of(java.util.function.Supplier s) { return null; } public Object get() { return null; } }",
+                "package g; public interface Recipe { String json(); }", "package g; public class Game { public static String use(Recipe r) { return r.json(); } }"};
+        String[] after = {"package g; public interface Recipe { String codec(int n); }", "package g; public class Game { public static String use(Recipe r) { return r.codec(3); } }"};
+        String place = "package io.github.gmwester.ultimateloader.shims; ";
+        Shims shims = new Shims(Sources.compile(Sources.compile(after), place + "public class Lazy { java.util.function.Supplier s; public static Lazy of(java.util.function.Supplier s) { Lazy l = new Lazy(); l.s = s; return l; } public Object get() { return s.get(); } }",
+                place + "public class Recipes { public static String codec(g.Recipe r, int n) { try { return n + (String) r.getClass().getMethod(\"json\").invoke(r); } catch (Exception e) { return e.toString(); } } }"));
+        assertEquals("7 3j", play(before, after, "class g/Lazy -> shims/Lazy\nimplement Recipe.codec(int) -> shims/Recipes.codec(Recipe, int)\n",
+                "public class Mod implements g.Recipe { static g.Lazy l = g.Lazy.of(() -> 7); public String json() { return \"j\"; } public static Object run() { return l.get() + \" \" + g.Game.use(new Mod()); } }", shims));
+    }
+
+    @Test
+    void whatTheGameCallsNowReachesWhatTheModWrote() throws Exception {
+        String[] before = {"package g; public class Hand { }", "package g; public class Block { public String use(String who, Hand hand) { return \"none\"; } public String click() { return use(\"w\", null); } }"};
+        String[] after = {"package g; public class Hand { public static final Hand MAIN = new Hand(); }",
+                "package g; public class Block { public String useWithout(String who, int face) { return \"parent\"; } public String click() { return useWithout(\"w\", 4); } }"};
+        String rule = "override Block.use(String, Hand) <- Block.useWithout(String, int) with Hand.MAIN\n";
+        assertEquals("w true", play(before, after, rule, "public class Mod extends g.Block { public String use(String who, g.Hand hand) { return who + ' ' + (hand != null); } public static Object run() { return new Mod().click(); } }"));
+        assertEquals("parent", play(before, after, rule, "public class Mod extends g.Block { public String use(String who, g.Hand hand) { return super.use(who, hand); } public static Object run() { return new Mod().click(); } }"));
+    }
+
+    @Test
     void theRulesThatShipCanBeRead() throws Exception {
         JarSet nothing = new JarSet();
-        Rules.parse(Rules.shipped(), nothing.names(), new GameIndex(nothing), new Chain(), nothing.names(), new GameIndex(nothing), new Chain());
+        Rules.parse(Rules.shipped(), Shims.shipped(), nothing.names(), new GameIndex(nothing), new Chain(), nothing.names(), new GameIndex(nothing), new Chain());
     }
 
     @Test

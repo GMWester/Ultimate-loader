@@ -19,27 +19,38 @@ sourceSets {
     }
 }
 
-// Stored where Java does not look for classes, since they only work inside the game.
-def bridgeFolder = layout.buildDirectory.dir('bridge')
-def bridgeClasses = sourceSets.bridge.output.classesDirs
-def bridgeFiles = tasks.register('bridgeFiles') {
-    inputs.files(bridgeClasses)
-    outputs.dir(bridgeFolder)
-    doLast {
-        def target = new File(bridgeFolder.get().asFile, 'io/github/gmwester/ultimateloader/bridge-files')
-        target.deleteDir()
-        def names = []
-        bridgeClasses.asFileTree.visit { file ->
-            if (file.directory) return
-            names << file.path.replaceAll(/\.class$/, '')
-            def copy = new File(target, file.path + '.bin')
-            copy.parentFile.mkdirs()
-            copy.bytes = file.file.bytes
-        }
-        new File(target, 'list.txt').setText(names.sort().join('\n'), 'UTF-8')
+// Helpers that are copied into translated mods. The game itself is only sketched, as far as they need it.
+sourceSets {
+    sketches
+    shims {
+        compileClasspath += sketches.output
     }
 }
-sourceSets.main.output.dir(bridgeFolder, builtBy: bridgeFiles)
+
+// Stored where Java does not look for classes, since they only work inside the game.
+['bridge', 'shims'].each { set ->
+    def folder = layout.buildDirectory.dir("stored/$set")
+    def classes = sourceSets[set].output.classesDirs
+    def files = tasks.register("${set}Files") {
+        inputs.files(classes)
+        outputs.dir(folder)
+        doLast {
+            def target = new File(folder.get().asFile, 'io/github/gmwester/ultimateloader/' + (set == 'bridge' ? 'bridge' : 'shim') + '-files')
+            target.deleteDir()
+            target.mkdirs()
+            def names = []
+            classes.asFileTree.visit { file ->
+                if (file.directory) return
+                names << file.path.replaceAll(/\.class$/, '')
+                def copy = new File(target, file.path + '.bin')
+                copy.parentFile.mkdirs()
+                copy.bytes = file.file.bytes
+            }
+            new File(target, 'list.txt').setText(names.sort().join('\n'), 'UTF-8')
+        }
+    }
+    sourceSets.main.output.dir(folder, builtBy: files)
+}
 
 configurations {
     fabricForTests
