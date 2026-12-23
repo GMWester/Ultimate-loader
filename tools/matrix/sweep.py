@@ -30,6 +30,10 @@ def one(slug, version, source, target, seconds, commands=()):
         outcome = "left out"
     else:
         outcome = {"native": "native", "translated": "runs", "partial": "runs, parts missing"}.get(status, status)
+        # The loader keeps the game going when a mod's own start code fails. That is not a mod that works.
+        failed = re.findall(r"\[Ultimate Loader\] (.* could not be started \(.*\)|.* failed in .*(?:onInitialize\w*|<init>|<clinit>))", began["log"])
+        if failed:
+            outcome, began["why"] = "does not start", "; ".join(failed)
     return {**result, "outcome": outcome, "why": began["why"] or "; ".join(own["notes"] if own else []), "folder": began.get("folder"),
             "version": version["version_number"], "seconds": began.get("seconds")}
 

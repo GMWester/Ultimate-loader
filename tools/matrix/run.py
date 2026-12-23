@@ -4,6 +4,7 @@ Starting a Minecraft server means accepting the Minecraft EULA (https://aka.ms/M
 so --accept-eula has to be given.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import games
 
-LOADER_JAR = Path(__file__).resolve().parents[2] / "build/libs/ultimate-loader-0.1.0.jar"
+BUILT = Path(__file__).resolve().parents[2] / "build/libs/ultimate-loader-0.1.0.jar"
 PORTS = iter(range(26000, 60000))
 SETTINGS = """level-type={flat}
 generate-structures=false
@@ -31,6 +32,20 @@ enable-query=false
 enable-rcon=false
 server-ip=127.0.0.1
 """
+
+
+def loader_jar():
+    """A copy of the built file, so that a new build does not change it under a running game."""
+    copy = games.WORK / "loader" / (hashlib.sha1(BUILT.read_bytes()).hexdigest()[:16] + ".jar")
+    if not copy.exists():
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        part = copy.with_suffix(f".{os.getpid()}.part")
+        shutil.copy(BUILT, part)
+        part.replace(copy)
+    return copy
+
+
+LOADER_JAR = loader_jar()
 
 
 def start(loader, game, mods, seconds=90, agent=True, java=None, port=None, extra=(), commands=(), keep=None):

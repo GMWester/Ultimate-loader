@@ -97,7 +97,7 @@ final class Translations {
         this.host = host;
         this.folder = folder;
         this.universe = new Universe(new GameFiles(fetcher));
-        surroundings.append(host).append(' ').append(build());
+        surroundings.append(host).append(' ').append(System.getProperty("java.class.version")).append(' ').append(build());
         Collections.addAll(present, "minecraft", "java", "fabricloader");
         for (Path own : HostClasses.own(host)) include(ModReader.read(own), nativeJars);
         for (ModFile file : native_) {
@@ -366,6 +366,8 @@ final class Translations {
         try {
             return work(decision, out, facts);
         } catch (MissingData e) {
+            return Outcome.skipped(e.getMessage());
+        } catch (ModTranslator.Unsuitable e) {
             return Outcome.skipped(e.getMessage());
         } catch (IOException | RuntimeException | LinkageError | StackOverflowError | OutOfMemoryError e) {
             e.printStackTrace();

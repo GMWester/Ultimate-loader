@@ -38,6 +38,15 @@ public final class ModTranslator {
         public final Set<String> inside = new TreeSet<>();
     }
 
+    /** The mod cannot run here, whatever is done to it. The message says why, for the player. */
+    public static class Unsuitable extends IOException {
+        private static final long serialVersionUID = 1;
+
+        Unsuitable(String message) {
+            super(message);
+        }
+    }
+
     private final Host host;
     private final GameIndex game;
     private final Collection<String> present;
@@ -79,6 +88,8 @@ public final class ModTranslator {
         MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rewrite(configs, classes, others);
         Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(replacements).rewrite(prepared.classes);
         others = prepared.resources;
+        Map<String, byte[]> lowered = new JavaLevel(JavaLevel.running(), new GameIndex()).lower(rewritten.classes,
+                "ultimateloader/java/" + mod.id.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/");
         result.open.addAll(rewritten.open);
         if (mod.accessRules != null && others.containsKey(mod.accessRules)) {
             String rules = new String(others.get(mod.accessRules), StandardCharsets.UTF_8);
@@ -106,7 +117,7 @@ public final class ModTranslator {
 
         try (OutputStream stream = Files.newOutputStream(out); ZipOutputStream zip = new ZipOutputStream(stream)) {
             zip.setLevel(1);
-            for (Map.Entry<String, byte[]> entry : rewritten.classes.entrySet()) put(zip, entry.getKey() + ".class", entry.getValue());
+            for (Map.Entry<String, byte[]> entry : lowered.entrySet()) put(zip, entry.getKey() + ".class", entry.getValue());
             for (Map.Entry<String, byte[]> entry : others.entrySet()) put(zip, entry.getKey(), entry.getValue());
         }
     }

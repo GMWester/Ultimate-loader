@@ -2,6 +2,7 @@ package io.github.gmwester.ultimateloader.agent;
 
 import io.github.gmwester.ultimateloader.Main;
 import io.github.gmwester.ultimateloader.host.Host;
+import io.github.gmwester.ultimateloader.host.HostClasses;
 import io.github.gmwester.ultimateloader.host.HostDetector;
 import io.github.gmwester.ultimateloader.mod.ModFile;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
@@ -43,6 +44,16 @@ public final class Preparation {
 
     Preparation(Properties system) {
         this.system = system;
+    }
+
+    /** Whether the host's own files are still to be made in this very run of Java. */
+    boolean isTooEarly(String agentArgs) {
+        try {
+            Host host = HostDetector.detect(agentArgs, system);
+            return host != null && HostClasses.isIncomplete(host) && system.getProperty("java.class.path", "").contains("ForgeWrapper");
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** Returns whether the loader should be pointed at the private folder. Never throws. */

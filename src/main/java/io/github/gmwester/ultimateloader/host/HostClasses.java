@@ -28,6 +28,11 @@ public final class HostClasses {
         return host.loader.isForgeLike() ? new Changed(host).libraries : Collections.<Path>emptyList();
     }
 
+    /** Whether the changed game that Forge or NeoForge needs has not been made yet. */
+    public static boolean isIncomplete(Host host) {
+        return host.loader.isForgeLike() && host.game.atLeast("1.13") && new Changed(host).game.isEmpty();
+    }
+
     /** @param mods jars the host loads without our help, with the jars inside them unpacked */
     public static GameIndex of(Host host, Universe universe, List<Path> mods) throws MissingData {
         List<Path> game = new ArrayList<>();
