@@ -109,6 +109,6 @@ class FetcherTest {
         String request = requests.get(0).toLowerCase(java.util.Locale.ROOT);
         assertFalse(request.contains("ultimate"), request);
         assertFalse(request.contains("gmwester"), request);
-        assertTrue(request.contains("user-agent: java"), request);
+        assertTrue(request.contains("user-agent: minecraft-mod-loader/1.0\r\n") || request.contains("user-agent: minecraft-mod-loader/1.0\n"), request);
     }
 }

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipFile;
@@ -21,6 +22,11 @@ import java.util.zip.ZipFile;
 /** Collects everything a mod can call once the host's game runs, under the names it has there. */
 public final class HostClasses {
     private HostClasses() {}
+
+    /** Forge's or NeoForge's own mod file, which brings more jars inside it. Empty for other loaders. */
+    public static List<Path> own(Host host) {
+        return host.loader.isForgeLike() ? new Changed(host).libraries : Collections.<Path>emptyList();
+    }
 
     /** @param mods jars the host loads without our help, with the jars inside them unpacked */
     public static GameIndex of(Host host, Universe universe, List<Path> mods) throws MissingData {
@@ -30,18 +36,23 @@ public final class HostClasses {
             if (isGame(jar)) game.add(jar);
             else libraries.add(jar);
         }
+        Set<String> fixed = Collections.emptySet();
+        Changed changed = new Changed(host);
         if (host.loader.isForgeLike()) {
-            Changed changed = new Changed(host);
+            // Libraries are loaded before the part of Forge and NeoForge that applies mixins.
+            fixed = new JarSet(libraries.subList(mods.size(), libraries.size())).names();
             libraries.addAll(changed.libraries);
-            // Already under the names it runs with.
-            if (!changed.game.isEmpty()) return new GameIndex(new JarSet(changed.game), new JarSet(libraries));
+            game.addAll(0, changed.game);
         }
         // Without the game on the class path, as on some servers, the client from Mojang has to do.
         if (game.isEmpty()) game.add(universe.client(host.game));
         ClassSource names = new JarSet(game);
         Namespace runtime = Universe.namesAtRuntime(host.loader, host.game);
-        if (Universe.isHidden(host.game)) names = new Renamed(names, universe.table(host.game, runtime), runtime);
-        return new GameIndex(names, new JarSet(libraries));
+        // What Forge and NeoForge keep already has the names it runs with.
+        if (Universe.isHidden(host.game) && changed.game.isEmpty()) names = new Renamed(names, universe.table(host.game, runtime), runtime);
+        GameIndex index = new GameIndex(names, new JarSet(libraries));
+        index.fix(fixed);
+        return index;
     }
 
     /** These two classes have gone by their own names in every version. */
@@ -60,7 +71,7 @@ public final class HostClasses {
         final List<Path> libraries = new ArrayList<>();
 
         Changed(Host host) {
-            Path root = root(host);
+            Path root = host.loader.isForgeLike() ? root(host) : null;
             if (root == null) return;
             String side = host.side.key();
             String version = host.loaderVersion;

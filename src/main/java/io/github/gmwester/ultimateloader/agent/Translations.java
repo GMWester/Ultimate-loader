@@ -1,6 +1,7 @@
 package io.github.gmwester.ultimateloader.agent;
 
 import io.github.gmwester.ultimateloader.Main;
+import io.github.gmwester.ultimateloader.fabric.Bundle;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
 import io.github.gmwester.ultimateloader.host.Host;
@@ -10,12 +11,16 @@ import io.github.gmwester.ultimateloader.link.Universe;
 import io.github.gmwester.ultimateloader.mod.ModFile;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
 import io.github.gmwester.ultimateloader.mod.ModReader;
+import io.github.gmwester.ultimateloader.names.MemberNames;
+import io.github.gmwester.ultimateloader.names.NameTable;
 import io.github.gmwester.ultimateloader.names.Namespace;
 import io.github.gmwester.ultimateloader.net.FabricApi;
 import io.github.gmwester.ultimateloader.net.Fetcher;
+import io.github.gmwester.ultimateloader.net.ForgeFabricApi;
 import io.github.gmwester.ultimateloader.net.GameFiles;
 import io.github.gmwester.ultimateloader.net.MissingData;
 import io.github.gmwester.ultimateloader.plan.Decision;
+import io.github.gmwester.ultimateloader.plan.Route;
 import io.github.gmwester.ultimateloader.report.Status;
 import io.github.gmwester.ultimateloader.translate.Evidence;
 import io.github.gmwester.ultimateloader.translate.ModTranslator;
@@ -50,13 +55,21 @@ final class Translations {
         final List<String> notes;
         /** The translated file, or null. */
         final Path file;
+        /** Parts of the game it needs opened. */
         final Set<String> open;
+        /** Ids of the mods inside it. */
+        final Set<String> inside;
 
-        Outcome(Status status, List<String> notes, Path file, Set<String> open) {
+        Outcome(Status status, List<String> notes, Path file, Set<String> open, Set<String> inside) {
             this.status = status;
             this.notes = notes;
             this.file = file;
             this.open = open;
+            this.inside = inside;
+        }
+
+        static Outcome skipped(String why) {
+            return new Outcome(Status.SKIPPED, Collections.singletonList(why), null, Collections.<String>emptySet(), Collections.<String>emptySet());
         }
     }
 
@@ -65,6 +78,10 @@ final class Translations {
     private final Universe universe;
     private final Set<String> present = new LinkedHashSet<>();
     private final List<Path> nativeJars = new ArrayList<>();
+    /** What Fabric mods find on Fabric, for hosts that are not Fabric: its loader's file and Fabric API. */
+    private final List<Path> fabricJars = new ArrayList<>();
+    private final Fetcher fetcher = new Fetcher(Fetcher.defaultCache());
+    private Path fabricLoader;
     private final StringBuilder surroundings = new StringBuilder();
     private GameIndex game;
 
@@ -72,12 +89,87 @@ final class Translations {
     Translations(Host host, Path folder, List<ModFile> native_) throws IOException {
         this.host = host;
         this.folder = folder;
-        this.universe = new Universe(new GameFiles(new Fetcher(Fetcher.defaultCache())));
+        this.universe = new Universe(new GameFiles(fetcher));
         surroundings.append(host).append(' ').append(build());
         Collections.addAll(present, "minecraft", "java", "fabricloader");
+        for (Path own : HostClasses.own(host)) include(ModReader.read(own), nativeJars);
         for (ModFile file : native_) {
             surroundings.append(' ').append(file.sha256());
-            include(file);
+            include(file, nativeJars);
+        }
+    }
+
+    /**
+     * Gets ready what Fabric mods rely on, for a host that is not Fabric. Returns Fabric API, translated, or null when it is not needed.
+     */
+    Outcome bringFabric(boolean api) throws IOException {
+        String version = FabricApi.LOADER;
+        fabricLoader = new FabricApi(fetcher).loader();
+        fabricJars.add(fabricLoader);
+        surroundings.append(" fabric ").append(version);
+        if (!api) return null;
+        try {
+            Path made = new ForgeFabricApi(fetcher).forHost(host.game, host.loader);
+            if (made != null) {
+                ModFile file = ModReader.read(made);
+                surroundings.append(' ').append(file.sha256());
+                include(file, nativeJars);
+                // Fabric mods know its parts under names that Forge does not allow.
+                for (String id : new ArrayList<>(present)) present.add(id.replace('_', '-'));
+                return new Outcome(Status.NATIVE, Collections.<String>emptyList(), made, Collections.<String>emptySet(), Collections.<String>emptySet());
+            }
+        } catch (MissingData e) {
+            // Then the original has to do.
+        }
+        ModFile file = ModReader.read(new FabricApi(fetcher).forGame(host.game));
+        surroundings.append(' ').append(file.sha256());
+        Outcome outcome = translate(new Decision(file, file.identities().get(0), host.game, Route.TRANSLATE, ""));
+        if (outcome.file != null) {
+            include(ModReader.read(outcome.file), fabricJars);
+            synchronized (this) {
+                game = null;
+            }
+        }
+        return outcome;
+    }
+
+    /** Packs translated Fabric mods into one file for Forge or NeoForge. */
+    Path bundle(List<Path> mods) throws IOException {
+        StringBuilder key = new StringBuilder(surroundings);
+        for (Path mod : mods) key.append(' ').append(mod.getFileName());
+        Path out = folder.resolve("fabric-" + Files2.hash("SHA-256", key.toString().getBytes(StandardCharsets.UTF_8)).substring(0, 32) + ".jar");
+        if (Files.isRegularFile(out)) return out;
+        Bundle bundle = new Bundle(host, HostClasses.of(host, universe, nativeJars).asSource().names());
+        for (Path mod : mods) bundle.add(mod);
+        String names = null;
+        if (Universe.isHidden(host.game)) names = names(universe.table(host.game, Namespace.INTERMEDIARY, Universe.namesAtRuntime(host.loader, host.game)));
+        bundle.write(out, fabricLoader, names, packVersion());
+        return out;
+    }
+
+    /** What Fabric's ids are called on this host. */
+    private String names(NameTable table) {
+        Namespace here = Universe.namesAtRuntime(host.loader, host.game);
+        StringBuilder text = new StringBuilder();
+        for (NameTable.ClassNames c : table.classes()) {
+            text.append(c.name(Namespace.INTERMEDIARY)).append('\t').append(c.name(here)).append('\n');
+            List<MemberNames> members = new ArrayList<>(c.methods());
+            members.addAll(c.fields());
+            for (MemberNames m : members) {
+                String id = m.name(Namespace.INTERMEDIARY);
+                if (id.startsWith("method_") || id.startsWith("field_")) text.append(id).append('\t').append(m.name(here)).append('\n');
+            }
+        }
+        return text.toString();
+    }
+
+    private Object packVersion() {
+        try (ZipFile zip = new ZipFile(universe.client(host.game).toFile())) {
+            try (InputStream in = zip.getInputStream(zip.getEntry("version.json"))) {
+                return Json.parseObject(new String(Files2.readAll(in), StandardCharsets.UTF_8)).get("pack_version");
+            }
+        } catch (IOException | RuntimeException e) {
+            return null;
         }
     }
 
@@ -92,15 +184,15 @@ final class Translations {
         return Main.version();
     }
 
-    private void include(ModFile file) throws IOException {
-        nativeJars.add(file.path());
+    private void include(ModFile file, List<Path> jars) throws IOException {
+        jars.add(file.path());
         for (ModInfo mod : file.identities()) {
-            if (!host.runs(mod.loader)) continue;
+            if (jars == nativeJars && !host.runs(mod.loader)) continue;
             present.add(mod.id);
             present.addAll(mod.provides);
             for (String nested : mod.nestedJars) {
                 Path unpacked = unpack(file.path(), nested);
-                if (unpacked != null) include(ModReader.read(unpacked));
+                if (unpacked != null) include(ModReader.read(unpacked), jars);
             }
         }
     }
@@ -134,6 +226,7 @@ final class Translations {
     McVersion realVersion(Decision decision) {
         ModInfo mod = decision.mod();
         if (mod == null || !decision.file().identities().contains(mod) || !mod.loader.isFabricLike() && !mod.loader.isForgeLike()) return null;
+        if (decision.route() == Route.TRANSLATE) return betterVersion(decision);
         List<McVersion> claimed = mod.game.releases();
         if (!mod.game.isUnknown() && !claimed.isEmpty() && claimed.get(0).equals(host.game)) return null;
         Path known = folder.resolve("fits").resolve(decision.file().sha256().substring(0, 32) + "-" + host.game + "-" + host.loader + "-" + host.side.key());
@@ -150,6 +243,21 @@ final class Translations {
             return real;
         } catch (IOException | RuntimeException e) {
             return null; // then its word has to do
+        }
+    }
+
+    /** Among the versions a Fabric mod claims, the planned one need not be the one it was built with. Its ids tell. */
+    private McVersion betterVersion(Decision decision) {
+        McVersion planned = decision.madeFor();
+        if (!decision.mod().loader.isFabricLike() || !Universe.isHidden(planned) || planned.before("1.14")) return null;
+        try {
+            Set<String> used = Evidence.ids(decision.file().path());
+            int absent = universe.absentIds(planned, used);
+            if (absent == 0) return null;
+            McVersion other = lowestThatFits(decision.file(), decision.mod());
+            return other == null || other.equals(planned) || universe.absentIds(other, used) >= absent ? null : other;
+        } catch (IOException | RuntimeException e) {
+            return null;
         }
     }
 
@@ -187,9 +295,10 @@ final class Translations {
     /** The game a mod was made for, and the Fabric API of that time, which is just as much part of what it relies on. */
     private GameIndex source(ModInfo mod, McVersion version, Namespace names) throws MissingData {
         GameIndex old = universe.game(version, names);
-        if (!mod.loader.isFabricLike()) return old;
+        // Fabric API itself is made of parts that call each other, and they all come along.
+        if (!mod.loader.isFabricLike() || mod.id.equals("fabric-api") || mod.id.equals("fabric")) return old;
         try {
-            Path api = new FabricApi(new Fetcher(Fetcher.defaultCache())).forGame(version);
+            Path api = new FabricApi(fetcher).forGame(version);
             List<Path> jars = new ArrayList<>();
             jars.add(api);
             for (ModInfo identity : ModReader.read(api).identities()) {
@@ -212,7 +321,11 @@ final class Translations {
     }
 
     private synchronized GameIndex game() throws MissingData {
-        if (game == null) game = HostClasses.of(host, universe, nativeJars);
+        if (game == null) {
+            List<Path> jars = new ArrayList<>(nativeJars);
+            jars.addAll(fabricJars);
+            game = HostClasses.of(host, universe, jars);
+        }
         return game;
     }
 
@@ -229,10 +342,10 @@ final class Translations {
         try {
             return work(decision, out, facts);
         } catch (MissingData e) {
-            return new Outcome(Status.SKIPPED, Collections.singletonList(e.getMessage()), null, Collections.<String>emptySet());
+            return Outcome.skipped(e.getMessage());
         } catch (IOException | RuntimeException | LinkageError | StackOverflowError | OutOfMemoryError e) {
             e.printStackTrace();
-            return new Outcome(Status.SKIPPED, Collections.singletonList("It could not be translated (" + e + ")."), null, Collections.<String>emptySet());
+            return Outcome.skipped("It could not be translated (" + e + ").");
         }
     }
 
@@ -250,14 +363,16 @@ final class Translations {
         json.put("status", status.name());
         json.put("notes", notes.forPlayer());
         json.put("open", result.open);
+        json.put("inside", result.inside);
         json.put("details", notes.details());
         Files.write(facts, Json.write(json).getBytes(StandardCharsets.UTF_8));
-        return new Outcome(status, notes.forPlayer(), out, result.open);
+        return new Outcome(status, notes.forPlayer(), out, result.open, result.inside);
     }
 
     private static Outcome read(Path out, Path facts) throws IOException {
         Map<String, Object> json = Json.parseObject(new String(Files.readAllBytes(facts), StandardCharsets.UTF_8));
-        return new Outcome(Status.valueOf(json.get("status").toString()), strings(json.get("notes")), out, new TreeSet<>(strings(json.get("open"))));
+        return new Outcome(Status.valueOf(json.get("status").toString()), strings(json.get("notes")), out, new TreeSet<>(strings(json.get("open"))),
+                new TreeSet<>(strings(json.get("inside"))));
     }
 
     private static List<String> strings(Object list) {

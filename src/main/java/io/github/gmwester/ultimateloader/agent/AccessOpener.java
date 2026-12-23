@@ -47,6 +47,7 @@ public final class AccessOpener implements ClassFileTransformer {
         try {
             ClassReader reader = new ClassReader(content);
             ClassWriter writer = new ClassWriter(reader, 0);
+            final Set<String> secrets = secrets(reader, members);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
                 @Override
                 public void visit(int version, int access, String self, String signature, String superName, String[] interfaces) {
@@ -65,20 +66,36 @@ public final class AccessOpener implements ClassFileTransformer {
 
                 @Override
                 public MethodVisitor visitMethod(int access, String method, String desc, String signature, String[] exceptions) {
-                    int now = access;
-                    if (members.contains(method + desc)) {
-                        now = open(access);
-                        // Nothing could override it so far, and nothing should by accident.
-                        boolean secret = (access & Opcodes.ACC_PRIVATE) != 0 && (access & Opcodes.ACC_STATIC) == 0 && !method.equals("<init>");
-                        if (secret) now |= Opcodes.ACC_FINAL;
-                    }
-                    return super.visitMethod(now, method, desc, signature, exceptions);
+                    MethodVisitor next = super.visitMethod(members.contains(method + desc) ? open(access) : access, method, desc, signature, exceptions);
+                    if (secrets.isEmpty()) return next;
+                    // A class below may have a method of the same name. It must not come between this class and its own.
+                    return new MethodVisitor(Opcodes.ASM9, next) {
+                        @Override
+                        public void visitMethodInsn(int opcode, String owner, String called, String form, boolean itf) {
+                            boolean own = opcode == Opcodes.INVOKEVIRTUAL && owner.equals(name) && secrets.contains(called + form);
+                            super.visitMethodInsn(own ? Opcodes.INVOKESPECIAL : opcode, owner, called, form, itf);
+                        }
+                    };
                 }
             }, 0);
             return writer.toByteArray();
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** Those of the members that are private methods of objects. */
+    private static Set<String> secrets(ClassReader reader, Set<String> members) {
+        Set<String> found = new HashSet<>();
+        reader.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String method, String desc, String signature, String[] exceptions) {
+                boolean secret = (access & Opcodes.ACC_PRIVATE) != 0 && (access & Opcodes.ACC_STATIC) == 0 && !method.equals("<init>");
+                if (secret && members.contains(method + desc)) found.add(method + desc);
+                return null;
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return found;
     }
 
     private static int open(int access) {

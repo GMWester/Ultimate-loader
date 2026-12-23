@@ -66,6 +66,18 @@ public final class Fetcher {
         }
     }
 
+    /** Like {@link #refresh}, but content with a copy from the last day. */
+    public Path recent(String address, String name, String what) throws MissingData {
+        Path file = cache.resolve(name);
+        try {
+            long age = System.currentTimeMillis() - Files.getLastModifiedTime(file).toMillis();
+            if (Files.size(file) > 0 && age >= 0 && age < 24 * 60 * 60 * 1000L) return file;
+        } catch (IOException e) {
+            // Not there yet.
+        }
+        return refresh(address, name, what);
+    }
+
     private static Path download(String address, String sha1, Path file, String what) throws MissingData {
         String host = address;
         IOException last = null;
@@ -79,6 +91,7 @@ public final class Fetcher {
                 URLConnection connection = url.openConnection();
                 connection.setConnectTimeout(15_000);
                 connection.setReadTimeout(30_000);
+                connection.setRequestProperty("User-Agent", "minecraft-mod-loader/1.0"); // some sites turn Java's own name away
                 try (InputStream in = connection.getInputStream()) {
                     Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
                 }

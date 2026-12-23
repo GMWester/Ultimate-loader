@@ -55,6 +55,13 @@ public final class Planner {
             case RIFT:
                 return new Decision(file, mod, madeFor, Route.SKIP, "This is a Rift mod. Rift was given up after Minecraft 1.13.2 "
                         + "and its mods cannot be translated.");
+            case FABRIC:
+            case QUILT:
+                if (host.loader.isForgeLike() && host.game.before("1.14")) {
+                    return new Decision(file, mod, madeFor, Route.SKIP, "This is a " + mod.loader.title + " mod. These begin with Minecraft 1.14, and between "
+                            + host.game + " and that version nearly everything they build on was replaced.");
+                }
+                break;
             case FORGE:
             case NEOFORGE:
                 if (host.loader.isFabricLike()) {

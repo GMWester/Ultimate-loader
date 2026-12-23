@@ -30,9 +30,9 @@ public final class FabricMods {
     private final List<BridgeMod> all = new ArrayList<>();
     private final Map<String, LanguageAdapter> adapters = new HashMap<>();
     private final Map<String, Object> made = new HashMap<>();
+    private final Path root = root();
 
     public FabricMods() {
-        Path root = root();
         for (String folder : lines(INDEX)) {
             try {
                 Map<String, Object> json = Json.parseObject(text("/ultimateloader/fabric/" + folder + "/fabric.mod.json"));
@@ -85,8 +85,16 @@ public final class FabricMods {
         return gameDir();
     }
 
-    public BridgeMod find(String id) {
-        return byId.get(id);
+    /** Fabric mods first, and then what the real loader has. */
+    public synchronized BridgeMod find(String id) {
+        BridgeMod mod = byId.get(id);
+        String version = mod == null ? hostVersion(id) : null;
+        if (version == null) return mod;
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", id);
+        json.put("version", version);
+        byId.put(id, mod = new BridgeMod(json, root));
+        return mod;
     }
 
     public Collection<BridgeMod> all() {
@@ -111,18 +119,30 @@ public final class FabricMods {
         return config;
     }
 
-    /** Mods the real loader has. Its list exists only once it is done looking for them. */
-    public static boolean isHostMod(String id) {
+    /** The version of a mod the real loader has, or null. Its list exists only once it is done looking for them. */
+    private static String hostVersion(String id) {
         for (String list : new String[] {"net.neoforged.fml.ModList", "net.minecraftforge.fml.ModList"}) {
             try {
                 Class<?> type = Class.forName(list, false, FabricMods.class.getClassLoader());
                 Object mods = type.getMethod("get").invoke(null);
-                return mods != null && (Boolean) type.getMethod("isLoaded", String.class).invoke(mods, id);
-            } catch (ReflectiveOperationException | LinkageError e) {
+                if (mods == null) return null;
+                // Forge allows no dashes in names, so what Fabric mods call "fabric-api" is "fabric_api" there.
+                for (String name : new String[] {id, id.replace('-', '_')}) {
+                    if (!(Boolean) type.getMethod("isLoaded", String.class).invoke(mods, name)) continue;
+                    Object container = ((java.util.Optional<?>) type.getMethod("getModContainerById", String.class).invoke(mods, name)).orElse(null);
+                    if (container == null) return "0";
+                    Object info = container.getClass().getMethod("getModInfo").invoke(container);
+                    for (Class<?> c : info.getClass().getInterfaces()) {
+                        if (c.getName().endsWith(".IModInfo")) return String.valueOf(c.getMethod("getVersion").invoke(info));
+                    }
+                    return "0";
+                }
+                return null;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 // The other one, then.
             }
         }
-        return false;
+        return null;
     }
 
     @SuppressWarnings("unchecked")

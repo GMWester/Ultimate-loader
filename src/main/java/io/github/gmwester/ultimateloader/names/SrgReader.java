@@ -27,7 +27,7 @@ public final class SrgReader {
             } else if (line.charAt(0) != '\t') {
                 owner = table.classFor(p[0]);
                 // From 1.17 on this file only has numbers for classes, and Forge takes Mojang's names.
-                if (!p[1].startsWith("net/minecraft/src/C_")) table.classFor(p[0], Namespace.SRG, p[1]);
+                if (!p[1].matches(".*[/$]C_\\d+_(?:$|[$].*)")) table.classFor(p[0], Namespace.SRG, p[1]);
             } else if (p.length > 2 && p[1].startsWith("(")) {
                 NameTable.methodFor(owner, p[0], p[1]).set(Namespace.SRG, p[2]);
             } else {

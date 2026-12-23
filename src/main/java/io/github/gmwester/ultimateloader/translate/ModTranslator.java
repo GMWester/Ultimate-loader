@@ -34,6 +34,8 @@ public final class ModTranslator {
     public static final class Result {
         /** Parts of the game to open for it, see {@link Rewritten#open}. */
         public final Set<String> open = new TreeSet<>();
+        /** Ids of the mods inside it. */
+        public final Set<String> inside = new TreeSet<>();
     }
 
     private final Host host;
@@ -91,7 +93,7 @@ public final class ModTranslator {
                 nested.add(jar);
             }
         }
-        if (mod.loader.isFabricLike() && host.loader.isFabricLike()) {
+        if (mod.loader.isFabricLike()) {
             Object root = Json.parse(new String(others.get(mod.source), StandardCharsets.UTF_8));
             Map<?, ?> json = root instanceof List ? (Map<?, ?>) ((List<?>) root).get(0) : (Map<?, ?>) root;
             others.put("fabric.mod.json", Json.write(fabricMetadata(json, nested, present)).getBytes(StandardCharsets.UTF_8));
@@ -159,6 +161,8 @@ public final class ModTranslator {
             }
             if (mod == null) return content;
             if (present.contains(mod.id)) return null;
+            result.inside.add(mod.id);
+            result.inside.addAll(mod.provides);
             write(in, mod, names, source, rules, out, result, notes);
             return Files.readAllBytes(out);
         } finally {

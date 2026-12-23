@@ -196,4 +196,27 @@ class ClassRewriterTest {
         newGame = new String[] {"package g; public class Store { public static class Type { int id; } public String load(Type type, String name) { return name + type.id; } }"};
         assertEquals("null after", play("package mod; public class Mod { public static Object run() { return new g.Store().load(\"x\") + \" after\"; } }"));
     }
+
+    @Test
+    void aConstructorHandedToTheGameStaysOne() throws Exception {
+        oldGame = new String[] {"package g; public interface Reader { Object read(String s); }", "package g; public class Game { public static Object load(Reader r) { return r.read(\"x\"); } }"};
+        newGame = oldGame;
+        assertEquals("x!", play("package mod; public class Mod { final String s; Mod(String s) { this.s = s + '!'; } public String toString() { return s; }"
+                + " public static Object run() { return g.Game.load(Mod::new).toString(); } }"));
+    }
+
+    @Test
+    void listsAndArraysTurnIntoEachOther() throws Exception {
+        oldGame = new String[] {"package g; import java.util.*; public class Loot { public String[] pools = {\"a\", \"b\"}; public List<String> names() { return null; } public String first() { return null; } public Optional<String> last() { return null; } }"};
+        newGame = new String[] {"package g; import java.util.*; public class Loot { public List<String> pools = Arrays.asList(\"a\", \"b\"); public String[] names() { return new String[] {\"c\"}; }"
+                + " public Optional<String> first() { return Optional.of(\"d\"); } public String last() { return null; } }"};
+        assertEquals("2b[c]dfalse", play("package mod; public class Mod { public static Object run() { g.Loot l = new g.Loot(); return l.pools.length + l.pools[1] + l.names() + l.first() + l.last().isPresent(); } }"));
+    }
+
+    @Test
+    void aFailureInSomethingLeftToJavaDoesNotReachTheGameEither() throws Exception {
+        oldGame = newGame = new String[] {"package g; public class Game { }"};
+        assertEquals("on", play("package mod; import java.util.concurrent.*; public class Mod { static void fail(Object o) { o.toString(); } public static Object run() {"
+                + " CompletableFuture.completedFuture(1).thenAccept(x -> fail(null)).join(); CompletableFuture.runAsync(() -> fail(null), Runnable::run).join(); return \"on\"; } }"));
+    }
 }

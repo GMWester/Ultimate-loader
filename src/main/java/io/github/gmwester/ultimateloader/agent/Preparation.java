@@ -35,10 +35,11 @@ import java.util.concurrent.Future;
 
 /** Everything that happens between the player pressing play and the game starting. */
 public final class Preparation {
-    private static final String[] SETTINGS = {"fabric.modsFolder", "loader.modsDir", FolderRedirect.MODS, FolderRedirect.ROOT};
+    private static final String[] SETTINGS = {"fabric.modsFolder", "loader.modsDir", FolderRedirect.MODS, FolderRedirect.ROOT, "ultimateloader.fabricJar"};
 
     private final Properties system;
     private final Set<String> open = new TreeSet<>();
+    private boolean broughtApi;
 
     Preparation(Properties system) {
         this.system = system;
@@ -73,20 +74,27 @@ public final class Preparation {
         for (Decision decision : decisions) {
             if (decision.route() == Route.NATIVE) asIs.add(decision.file());
         }
-        Path helper = fabricApi(host, decisions, report);
+        boolean api = needsFabricApi(decisions);
+        Path helper = api && host.loader.isFabricLike() ? fabricApi(host, report) : null;
         if (helper != null) {
             asIs.add(ModReader.read(helper));
             ModsFolder.place(helper, folder.resolve(helper.getFileName().toString()));
         }
         Translations translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
+        List<Path> fabric = new ArrayList<>();
+        if (host.loader.isForgeLike() && hasFabricMods(decisions)) bringFabric(translations, api, report, fabric, folder);
         List<Decision> foreign = new ArrayList<>();
         for (int i = 0; i < decisions.size(); i++) {
             Decision decision = decisions.get(i);
-            McVersion real = decision.route() == Route.NATIVE ? translations.realVersion(decision) : null;
+            if (decision.route() == Route.TRANSLATE && isFabricApi(decision.mod()) && (helper != null || broughtApi)) {
+                decisions.set(i, decision = decision.skippedBecause("The Fabric API for this game and loader is used instead."));
+            }
+            McVersion real = decision.route() == Route.SKIP ? null : translations.realVersion(decision);
             if (real != null) decisions.set(i, decision = new Decision(decision.file(), decision.mod(), real, Route.TRANSLATE, ""));
             if (decision.route() == Route.TRANSLATE) foreign.add(decision);
         }
         Map<Decision, Translations.Outcome> outcomes = foreign.isEmpty() ? Collections.<Decision, Translations.Outcome>emptyMap() : translate(translations, foreign);
+        pack(host, translations, outcomes, fabric, folder);
         for (Decision decision : decisions) {
             Path target = source.placeFor(decision.file().path(), folder);
             Translations.Outcome outcome = outcomes.get(decision);
@@ -94,7 +102,7 @@ public final class Preparation {
                 ModsFolder.place(decision.file().path(), target);
                 report.add(entry(decision, Status.NATIVE, Collections.<String>emptyList()));
             } else if (outcome != null) {
-                if (outcome.file != null) ModsFolder.place(outcome.file, target);
+                if (outcome.file != null && !isPacked(host, decision)) ModsFolder.place(outcome.file, target);
                 open.addAll(outcome.open);
                 report.add(entry(decision, outcome.status, outcome.notes));
             } else {
@@ -113,18 +121,75 @@ public final class Preparation {
         return open;
     }
 
-    /** Most Fabric mods need Fabric API. When only its version for another game is there, the right one is fetched. */
-    private static Path fabricApi(Host host, List<Decision> decisions, Report report) {
-        if (!host.loader.isFabricLike()) return null;
+    /** Whether the loader should start the Fabric mods that were packed for it. */
+    boolean hasFabric() {
+        return system.getProperty("ultimateloader.fabricJar") != null;
+    }
+
+    private static boolean isPacked(Host host, Decision decision) {
+        return host.loader.isForgeLike() && decision.mod().loader.isFabricLike();
+    }
+
+    private static boolean hasFabricMods(List<Decision> decisions) {
+        for (Decision decision : decisions) {
+            if (decision.route() == Route.TRANSLATE && decision.mod().loader.isFabricLike()) return true;
+        }
+        return false;
+    }
+
+    private void bringFabric(Translations translations, boolean api, Report report, List<Path> fabric, Path folder) throws IOException {
+        Translations.Outcome outcome = translations.bringFabric(api);
+        if (outcome == null) return;
+        if (outcome.status == Status.NATIVE) {
+            broughtApi = true;
+            ModsFolder.place(outcome.file, folder.resolve(outcome.file.getFileName().toString()));
+            report.remark("The Forge edition of Fabric API was added, because some of these mods need it.");
+            return;
+        }
+        if (outcome.file == null) {
+            report.remark("Some of these mods need Fabric API, and it could not be brought over. " + String.join(" ", outcome.notes));
+            return;
+        }
+        broughtApi = true;
+        fabric.add(outcome.file);
+        open.addAll(outcome.open);
+        report.remark("Fabric API was brought over, because some of these mods need it."
+                + (outcome.status == Status.PARTIAL ? " Parts of it have no place here: " + String.join(" ", outcome.notes) : ""));
+    }
+
+    /** Forge and NeoForge get all Fabric mods in one file. */
+    private void pack(Host host, Translations translations, Map<Decision, Translations.Outcome> outcomes, List<Path> fabric, Path folder) throws IOException {
+        int before = fabric.size();
+        for (Map.Entry<Decision, Translations.Outcome> entry : outcomes.entrySet()) {
+            if (entry.getValue().file != null && isPacked(host, entry.getKey())) fabric.add(entry.getValue().file);
+        }
+        if (fabric.size() == before) return;
+        Path packed = folder.resolve("ultimate-loader-fabric-mods.jar");
+        ModsFolder.place(translations.bundle(fabric), packed);
+        system.setProperty("ultimateloader.game", host.game.toString());
+        system.setProperty("ultimateloader.side", host.side.key());
+        system.setProperty("ultimateloader.gameDir", host.gameDir.toAbsolutePath().normalize().toString());
+        system.setProperty("ultimateloader.fabricLoader", FabricApi.LOADER);
+        system.setProperty("ultimateloader.fabricJar", packed.toString());
+    }
+
+    private static boolean isFabricApi(ModInfo mod) {
+        return mod.id.equals("fabric-api") || mod.id.equals("fabric") || mod.provides.contains("fabric");
+    }
+
+    /** Most Fabric mods need Fabric API. When it is there and fits, nothing has to be fetched. */
+    private static boolean needsFabricApi(List<Decision> decisions) {
         boolean needed = false;
         for (Decision decision : decisions) {
             if (decision.route() == Route.SKIP || decision.mod() == null) continue;
             ModInfo mod = decision.mod();
-            boolean isIt = mod.id.equals("fabric-api") || mod.id.equals("fabric") || mod.provides.contains("fabric");
-            if (isIt && decision.route() == Route.NATIVE) return null;
+            if (isFabricApi(mod) && decision.route() == Route.NATIVE) return false;
             for (String id : mod.requiredIds()) needed |= id.startsWith("fabric") && !id.equals("fabricloader");
         }
-        if (!needed) return null;
+        return needed;
+    }
+
+    private static Path fabricApi(Host host, Report report) {
         try {
             Path file = new FabricApi(new Fetcher(Fetcher.defaultCache())).forGame(host.game);
             report.remark("Fabric API for this version was added, because some of these mods need it.");
@@ -162,13 +227,13 @@ public final class Preparation {
                 if (entry.getValue().file == null) continue;
                 ids.add(entry.getKey().mod().id);
                 ids.addAll(entry.getKey().mod().provides);
+                ids.addAll(entry.getValue().inside);
             }
             for (Map.Entry<Decision, Translations.Outcome> entry : done.entrySet()) {
                 if (entry.getValue().file == null) continue;
                 for (String id : entry.getKey().mod().requiredIds()) {
                     if (ids.contains(id) || id.startsWith("fabric") || id.equals("quilt_loader") || id.equals("forge") || id.equals("neoforge")) continue;
-                    entry.setValue(new Translations.Outcome(Status.SKIPPED, Collections.singletonList(
-                            "It needs the mod \"" + id + "\", which is not here or did not work."), null, Collections.<String>emptySet()));
+                    entry.setValue(Translations.Outcome.skipped("It needs the mod \"" + id + "\", which is not here or did not work."));
                     again = true;
                     break;
                 }

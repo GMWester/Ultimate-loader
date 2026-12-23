@@ -48,6 +48,7 @@ class MixinRewriterTest {
     private Map<String, Object> config;
     private Map<String, byte[]> classes;
     private Set<String> open;
+    private final Set<String> fixed = new java.util.TreeSet<>();
 
     @BeforeEach
     void game() {
@@ -82,6 +83,7 @@ class MixinRewriterTest {
         Map<String, byte[]> mod = Sources.compile(all, mixins);
         GameIndex from = new GameIndex(source(all));
         GameIndex host = new GameIndex(source(after));
+        host.fix(fixed);
         all.putAll(library);
         NameMap names = new AcrossNames(before.keySet(), from, after.keySet(), host);
         notes = new Notes();
@@ -225,5 +227,75 @@ class MixinRewriterTest {
         assertTrue(has(node("mod/mixin/A"), "light"));
         assertFalse(has(node("mod/mixin/A"), "rain"));
         assertEquals(1, notes.count(Notes.Kind.MIXIN));
+    }
+
+    @Test
+    void classesNoMixinCanChange() {
+        String[] mixins = {IMPORTS + "@Mixin(lib.Type.class) public class TypeMixin implements mod.Extra { public int extra() { return 1; } }",
+                "package mod; public interface Extra { int extra(); }",
+                IMPORTS + "@Mixin(g.World.class) public class WorldMixin { @Inject(method = \"tick(I)V\", at = @At(\"HEAD\")) private void uses(CallbackInfo ci) { ((mod.Extra) (Object) new lib.Type()).extra(); }"
+                        + " @Inject(method = \"tick(I)V\", at = @At(\"HEAD\")) private void plain(CallbackInfo ci) { } }"};
+        String type = "package lib; public class Type { }";
+        oldGame = new String[] {oldGame[0], type};
+        newGame = new String[] {newGame[0], type};
+        translate(null, mixins);
+        assertTrue(has(node("mod/mixin/WorldMixin"), "uses"));
+        assertEquals("[TypeMixin, WorldMixin]", config.get("mixins").toString());
+
+        // Forge loads libraries before any mixin exists.
+        fixed.add("lib/Type");
+        translate(null, mixins);
+        assertEquals("[WorldMixin]", config.get("mixins").toString());
+        assertFalse(classes.containsKey("mod/mixin/TypeMixin"));
+        assertFalse(has(node("mod/mixin/WorldMixin"), "uses"), "it relies on what the other one would have added");
+        assertTrue(has(node("mod/mixin/WorldMixin"), "plain"));
+    }
+
+    @Test
+    void olderMixinsAllowLess() {
+        oldGame = new String[] {"package g; public class World { public World() { save(); } public void save() {} }", "package g; public interface Thing { static void make() {} }"};
+        String[] mixins = {IMPORTS + "@Mixin(g.World.class) public class WorldMixin { @Inject(method = \"<init>()V\", at = @At(value = \"INVOKE\", target = \"Lg/World;save()V\")) private void early(CallbackInfo ci) { }"
+                + " @Inject(method = \"<init>()V\", at = @At(\"RETURN\")) private void late(CallbackInfo ci) { } }",
+                IMPORTS + "@Mixin(g.Thing.class) public interface ThingMixin { @Inject(method = \"make()V\", at = @At(\"HEAD\")) static void made(CallbackInfo ci) { } }"};
+        newGame = oldGame.clone();
+        translate(null, mixins);
+        assertTrue(has(node("mod/mixin/WorldMixin"), "early"));
+        assertTrue(has(node("mod/mixin/ThingMixin"), "made"));
+
+        // The original Mixin before 0.8.6, as in Forge up to 1.20.4.
+        newGame = new String[] {oldGame[0], oldGame[1], "package org.spongepowered.asm.mixin; public class MixinEnvironment { }"};
+        translate(null, mixins);
+        assertFalse(has(node("mod/mixin/WorldMixin"), "early"));
+        assertTrue(has(node("mod/mixin/WorldMixin"), "late"));
+        assertFalse(has(node("mod/mixin/ThingMixin"), "made"));
+
+        // Fabric's own version of it is less strict than its number says.
+        newGame = new String[] {newGame[0], newGame[1], newGame[2], "package org.spongepowered.asm.mixin; public class FabricUtil { }"};
+        translate(null, mixins);
+        assertTrue(has(node("mod/mixin/WorldMixin"), "early"));
+        assertTrue(has(node("mod/mixin/ThingMixin"), "made"));
+    }
+
+    @Test
+    void startValuesSurviveAConstructorThatMakesMoreOfItsKind() {
+        // Mixin takes the inner "new Pack" for the end of the call to the parent, and the value would only be set there.
+        oldGame = new String[] {"package g; public class Pack { public Pack(int n) { } }"};
+        newGame = new String[] {"package g; public class Pack { public Pack(int n) { this(n, 0); } public Pack(int n, int m) { if (m > 1) new Pack(1); } }"};
+        String mixin = IMPORTS + "@Mixin(g.Pack.class) public class PackMixin { private int a = 5; private Object b = new int[] {a, 2}; private int c; }";
+        translate(null, mixin);
+        ClassNode node = node("mod/mixin/PackMixin");
+        MethodNode start = node.methods.stream().filter(m -> annotation(m, "Inject") != null).findFirst().orElseThrow(AssertionError::new);
+        assertEquals("[<init>(II)V]", value(annotation(start, "Inject"), "method").toString(), "the other constructor ends up in this one");
+        int set = 0;
+        for (MethodNode m : node.methods) {
+            if (m.name.equals("<init>")) continue;
+            for (AbstractInsnNode insn : m.instructions) set += insn.getOpcode() == org.objectweb.asm.Opcodes.PUTFIELD ? 1 : 0;
+        }
+        assertEquals(2, set);
+        for (AbstractInsnNode insn : method(node, "<init>").instructions) assertFalse(insn instanceof FieldInsnNode);
+
+        newGame = oldGame;
+        translate(null, mixin);
+        assertTrue(node("mod/mixin/PackMixin").methods.stream().noneMatch(m -> annotation(m, "Inject") != null), "Mixin does it well otherwise");
     }
 }

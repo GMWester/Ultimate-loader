@@ -35,6 +35,14 @@ class NameTableTest {
     }
 
     @Test
+    void forgesNumbersForClassesAreNotTheirNames() throws IOException {
+        NameTable t = new NameTable(McVersion.parse("1.20.1"));
+        ProguardReader.read(new StringReader("net.minecraft.server.Main -> net.minecraft.server.Main:\nnet.minecraft.server.Main$1 -> net.minecraft.server.Main$a:\n"), t);
+        SrgReader.read(new StringReader("tsrg2 obf srg id\nnet/minecraft/server/Main net/minecraft/server/Main 1\nnet/minecraft/server/Main$a net/minecraft/server/Main$C_2_ 2\n"), t);
+        assertEquals("net/minecraft/server/Main$1", t.mapClass(OFFICIAL, SRG, "net/minecraft/server/Main$a"));
+    }
+
+    @Test
     void joinsEverySourceOnTheNamesInsideTheGame() throws IOException {
         NameTable t = table();
         assertEquals("net/minecraft/class_10", t.mapClass(MOJANG, INTERMEDIARY, "net/minecraft/world/Level"));

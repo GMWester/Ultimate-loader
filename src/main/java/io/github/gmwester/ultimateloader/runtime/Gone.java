@@ -1,6 +1,13 @@
 package io.github.gmwester.ultimateloader.runtime;
 
+import java.lang.reflect.Array;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -38,8 +45,22 @@ public final class Gone {
         throw (E) error;
     }
 
-    /** The value if it is of the wanted kind, otherwise nothing. */
+    /** The value if it is of the wanted kind or can be made into it, otherwise nothing. */
     public static Object as(Object value, Class<?> kind) {
-        return kind.isInstance(value) ? value : null;
+        if (kind.isInstance(value)) return value;
+        if (kind == Optional.class) return Optional.ofNullable(value);
+        if (value instanceof Optional) return as(((Optional<?>) value).orElse(null), kind);
+        if (kind.isArray() && value instanceof Collection && !kind.getComponentType().isPrimitive()) {
+            Object[] array = (Object[]) Array.newInstance(kind.getComponentType(), 0);
+            try {
+                return ((Collection<?>) value).toArray(array);
+            } catch (ArrayStoreException e) {
+                return null; // other things than expected
+            }
+        }
+        if (value instanceof Object[] && kind.isAssignableFrom(ArrayList.class)) return new ArrayList<>(Arrays.asList((Object[]) value));
+        if (value instanceof Collection && kind == Set.class) return new LinkedHashSet<>((Collection<?>) value);
+        if (value instanceof Collection && kind == List.class) return new ArrayList<>((Collection<?>) value);
+        return null;
     }
 }

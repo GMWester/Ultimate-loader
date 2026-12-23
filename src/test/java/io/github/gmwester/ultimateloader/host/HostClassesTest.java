@@ -34,11 +34,15 @@ class HostClassesTest {
         jar("net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-srg.jar",
                 "package net.minecraft; public class Item { }", "package net.minecraft; public class Block { }");
         jar("net/minecraft/server/1.21.1/server-1.21.1.jar", "package a; public class Wrapper { }");
+        jar("cpw/mods/x.jar", "package lib; public class Json { }");
         GameIndex index = index("1.21.1", Loader.NEOFORGE, "21.1.268", Side.SERVER, "cpw/mods/x.jar");
         assertTrue(index.get("net/minecraft/Item").fields.containsKey("patched"));
         assertNotNull(index.get("net/minecraft/Block"));
         assertNotNull(index.get("net/neoforged/Hooks"));
         assertNull(index.get("a/Wrapper"));
+        // Mixins only reach the game and the mods there.
+        assertTrue(index.isFixed("lib/Json"));
+        assertFalse(index.isFixed("net/minecraft/Block") || index.isFixed("net/neoforged/Hooks"));
     }
 
     @Test

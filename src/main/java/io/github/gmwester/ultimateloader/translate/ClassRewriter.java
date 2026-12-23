@@ -13,6 +13,7 @@ import io.github.gmwester.ultimateloader.util.Files2;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -29,8 +30,12 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.MethodRemapper;
 import org.objectweb.asm.commons.Remapper;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
@@ -383,11 +388,26 @@ public final class ClassRewriter extends Remapper {
                 if (declared.add(forward[0] + forward[2])) forward(forward[0], forward[1], forward[2]);
             }
             super.visitEnd();
+            for (MethodNode method : node.methods) findLater(method);
             for (MethodNode method : new ArrayList<>(node.methods)) {
                 boolean handler = isHandler(method);
                 if (handler || entered.contains(method.name + method.desc)) guard(method, handler);
             }
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+        }
+
+        /** Finds what is left to Java to run later. Nobody is there to catch a failure in that, and the game may wait for it. */
+        private void findLater(MethodNode method) {
+            for (AbstractInsnNode insn : method.instructions) {
+                if (!(insn instanceof InvokeDynamicInsnNode)) continue;
+                InvokeDynamicInsnNode made = (InvokeDynamicInsnNode) insn;
+                if (!made.bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory")) continue;
+                Handle body = (Handle) made.bsmArgs[1];
+                if (!body.getOwner().equals(name) || !body.getDesc().endsWith(")V") || body.getTag() == H_NEWINVOKESPECIAL) continue;
+                AbstractInsnNode next = insn.getNext();
+                while (next != null && !(next instanceof MethodInsnNode) && next.getOpcode() != RETURN && !(next instanceof JumpInsnNode)) next = next.getNext();
+                if (next instanceof MethodInsnNode && ((MethodInsnNode) next).owner.startsWith("java/util/concurrent/")) entered.add(body.getName() + body.getDesc());
+            }
         }
 
         /** The game calls the new shape, and this passes it on to what the mod wrote for the old one. */
@@ -540,6 +560,13 @@ public final class ClassRewriter extends Remapper {
             return new Call(INVOKESTATIC, name, added, full, itf, false);
         }
 
+        private boolean isMixin() {
+            for (AnnotationNode a : node.invisibleAnnotations == null ? Collections.<AnnotationNode>emptyList() : node.invisibleAnnotations) {
+                if (a.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")) return true;
+            }
+            return false;
+        }
+
         /** Where a call goes now. What comes back takes and gives exactly what the original did. */
         private Call resolve(int opcode, String owner, String method, String desc, boolean isInterface) {
             String newDesc = mapMethodDesc(desc);
@@ -563,7 +590,9 @@ public final class ClassRewriter extends Remapper {
                 Call instead = opcode == INVOKESPECIAL ? null : instead(isStatic, there, from, method, desc, newDesc);
                 if (instead != null) return instead;
             }
-            if (target == null) return missing(isStatic, opcode == INVOKESPECIAL ? name : there, from, method, desc, newDesc);
+            // A mixin's own type is gone once it is part of the game.
+            String self = opcode != INVOKESPECIAL ? there : isMixin() ? OBJECT : name;
+            if (target == null) return missing(isStatic, self, from, method, desc, newDesc);
             if (found == null && !target.desc.equals(newDesc)) found = wide.method(there, target.name, target.desc);
             if (found == null) {
                 if (!wide.isComplete(there)) return new Call(opcode, there, target.name, newDesc, isInterface, false);
@@ -571,7 +600,7 @@ public final class ClassRewriter extends Remapper {
             }
             boolean special = opcode == INVOKESPECIAL;
             if (found == null || isStatic && !found.isStatic() || special && found.isAbstract()) {
-                return missing(isStatic, special ? name : there, from, method, desc, newDesc);
+                return missing(isStatic, self, from, method, desc, newDesc);
             }
             open(found);
             ClassInfo info = wide.get(there);
@@ -583,8 +612,7 @@ public final class ClassRewriter extends Remapper {
                 return new Call(fitting, there, found.name, newDesc, nowInterface, false);
             }
             notes.add(Notes.Kind.FITTED, from + "." + method + desc);
-            String self = special ? name : there;
-            String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
+            String full = isStatic ? newDesc : "(L" + (special ? name : there) + ";" + newDesc.substring(1);
             MemberInfo to = found;
             String risk = shapes.leavesHoles(arguments(newDesc), arguments(found.desc)) ? from.replace('/', '.') + "." + method : null;
             String added = add(fitting + there + "." + found + " " + full, full, risk, mv -> {
@@ -897,7 +925,7 @@ public final class ClassRewriter extends Remapper {
                     newName = lambda(method, made.getInternalName(), ((Type) arguments[0]).getDescriptor(), newDesc, fixed);
                     Handle body = (Handle) fixed[1];
                     boolean outside = !GameIndex.isJavas(made.getInternalName()) && !own.contains(made.getInternalName());
-                    if (outside && body.getOwner().equals(name)) entered.add(body.getName() + body.getDesc());
+                    if (outside && body.getOwner().equals(name) && body.getTag() != H_NEWINVOKESPECIAL) entered.add(body.getName() + body.getDesc());
                 }
                 mv.visitInvokeDynamicInsn(newName, newDesc, (Handle) mapValue(bootstrap), fixed);
             }

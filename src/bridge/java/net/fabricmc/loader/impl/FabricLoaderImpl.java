@@ -79,7 +79,7 @@ public final class FabricLoaderImpl extends FabricLoader {
 
     @Override
     public boolean isModLoaded(String id) {
-        return mods.find(id) != null || FabricMods.isHostMod(id);
+        return mods.find(id) != null;
     }
 
     @Override

@@ -21,10 +21,20 @@ public final class GameIndex {
     private final List<ClassSource> sources;
     private final Map<String, ClassInfo> known = new HashMap<>();
     private final Set<String> missing = new HashSet<>();
+    private Set<String> fixed = java.util.Collections.emptySet();
 
     /** Earlier sources win. Java's own classes are always included, after all of them. */
     public GameIndex(ClassSource... sources) {
         this.sources = Arrays.asList(sources);
+    }
+
+    /** Marks classes that mixins cannot change on this host. */
+    public void fix(Set<String> classes) {
+        fixed = classes;
+    }
+
+    public boolean isFixed(String name) {
+        return fixed.contains(name);
     }
 
     /** This index as one source among others for a wider one. */

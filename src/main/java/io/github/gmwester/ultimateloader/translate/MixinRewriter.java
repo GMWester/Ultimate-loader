@@ -36,6 +36,7 @@ import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 /**
  * Prepares mixins, the changes mods make to the game's own classes. Each change names its spot in
@@ -53,6 +54,7 @@ final class MixinRewriter {
     private static final String INVOKER = "Lorg/spongepowered/asm/mixin/gen/Invoker;";
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
+    private static final String CALLBACK = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
     private static final String[] LISTS = {"mixins", "client", "server"};
 
     static final class Result {
@@ -72,6 +74,11 @@ final class MixinRewriter {
     private final Map<String, ClassNode> targets = new HashMap<>();
     /** Accessor interfaces and the plain interfaces that replace them. */
     private final Map<String, String> replaced = new HashMap<>();
+    /** Interfaces that classes of the game would have got from mixins that cannot be used here. */
+    private final Set<String> lost = new HashSet<>();
+    /** Fabric's version of Mixin lets handlers into places where the original does not. */
+    private final boolean interfaces;
+    private final boolean constructors;
     private Result result;
     private boolean adapted;
 
@@ -83,6 +90,10 @@ final class MixinRewriter {
         this.host = host;
         this.shapes = new Shapes(host, "");
         this.notes = notes;
+        boolean original = host.get("org/spongepowered/asm/mixin/MixinEnvironment") != null && host.get("org/spongepowered/asm/mixin/FabricUtil") == null;
+        ClassInfo features = host.get("org/spongepowered/asm/mixin/MixinEnvironment$Feature");
+        this.constructors = !original;
+        this.interfaces = !original || features != null && features.fields.containsKey("INJECTORS_IN_INTERFACE_MIXINS");
     }
 
     /** Whether a place was found that is not exactly the one written down. */
@@ -94,6 +105,7 @@ final class MixinRewriter {
         result = new Result();
         result.classes.putAll(classes);
         result.resources.putAll(resources);
+        findLost(configs, resources);
         for (String file : configs) {
             byte[] content = resources.get(file);
             if (content == null) continue;
@@ -109,8 +121,58 @@ final class MixinRewriter {
         return result;
     }
 
+    /** Looks through all mixins before any is changed, since one can rely on what another adds. */
+    private void findLost(Collection<String> configs, Map<String, byte[]> resources) {
+        Set<String> given = new HashSet<>();
+        for (String file : configs) {
+            byte[] content = resources.get(file);
+            if (content == null) continue;
+            Map<String, Object> config;
+            try {
+                config = Json.parseObject(new String(content, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            Map<?, ?> refmap = refmap(config.get("refmap"), resources);
+            for (String list : LISTS) {
+                for (Object name : list(config.get(list))) {
+                    String internal = pack(config) + name.toString().replace('.', '/');
+                    byte[] mixin = result.classes.get(internal);
+                    if (mixin == null) continue;
+                    ClassNode node = new ClassNode();
+                    new ClassReader(mixin).accept(node, ClassReader.SKIP_CODE);
+                    AnnotationNode annotation = find(node.invisibleAnnotations, node.visibleAnnotations, MIXIN);
+                    if (annotation == null) continue;
+                    Object known = refmap.get(internal);
+                    Work work = new Work(node, known instanceof Map ? (Map<?, ?>) known : Collections.emptyMap());
+                    for (Object type : list(value(annotation, "value"))) target(work, ((Type) type).getInternalName());
+                    for (Object text : list(value(annotation, "targets"))) target(work, written(work, text));
+                    (work.from.isEmpty() ? lost : given).addAll(node.interfaces);
+                }
+            }
+        }
+        lost.removeAll(given);
+    }
+
+    private static String written(Work work, Object target) {
+        return work.known(target.toString()).replaceAll("^L|;$", "").replace('.', '/');
+    }
+
+    private static String pack(Map<String, Object> config) {
+        return config.get("package") == null ? "" : config.get("package").toString().replace('.', '/') + "/";
+    }
+
+    /** Whether a handler treats something of the game as if it had one of the lost interfaces. */
+    private boolean needsLost(MethodNode method) {
+        if (lost.isEmpty()) return false;
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof TypeInsnNode && insn.getOpcode() == CHECKCAST && lost.contains(((TypeInsnNode) insn).desc)) return true;
+        }
+        return false;
+    }
+
     private void config(Map<String, Object> config, Map<String, byte[]> resources) {
-        String pack = config.get("package") == null ? "" : config.get("package").toString().replace('.', '/') + "/";
+        String pack = pack(config);
         Map<?, ?> refmap = refmap(config.remove("refmap"), resources);
         config.put("required", false);
         config.remove("minVersion");
@@ -181,7 +243,7 @@ final class MixinRewriter {
         }
         List<Object> written = new ArrayList<>();
         for (Object text : list(value(mixin, "targets"))) {
-            if (target(work, work.known(text.toString()).replaceAll("^L|;$", "").replace('.', '/'))) {
+            if (target(work, written(work, text))) {
                 written.add(work.to.get(work.to.size() - 1).replace('/', '.'));
             }
         }
@@ -220,20 +282,34 @@ final class MixinRewriter {
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
             AnnotationNode injector = injector(method);
-            if (injector != null && !inject(work, method, injector, added)) {
+            if (injector != null && (needsLost(method) || !allowed(node, injector) || !inject(work, method, injector, added))) {
                 work.drop(method.name + method.desc);
                 it.remove();
             }
         }
         node.methods.addAll(added);
+        startValues(work);
         if (only == null) nameShadows(work);
         put(node);
         return true;
     }
 
+    /** Whether the Mixin of this host accepts a handler in such a place. It would turn the whole mixin down otherwise. */
+    private boolean allowed(ClassNode node, AnnotationNode injector) {
+        if (!interfaces && (node.access & ACC_INTERFACE) != 0) return false;
+        if (constructors || !injector.desc.equals(INJECT)) return true;
+        boolean constructor = false;
+        for (Object text : list(value(injector, "method"))) constructor |= text.toString().contains("<init>");
+        if (!constructor) return true;
+        for (Object at : list(value(injector, "at"))) {
+            if (!String.valueOf(value((AnnotationNode) at, "value")).matches("RETURN|TAIL")) return false;
+        }
+        return true;
+    }
+
     private boolean target(Work work, String name) {
         String there = names.cls(name);
-        if (there == null) return false;
+        if (there == null || host.isFixed(there)) return false;
         work.from.add(name);
         work.to.add(there);
         return true;
@@ -243,6 +319,60 @@ final class MixinRewriter {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         result.classes.put(node.name, writer.toByteArray());
+    }
+
+    /**
+     * Mixin puts the start values of a mixin's fields right behind the call to the parent's constructor. When a
+     * constructor makes more objects of its own class, which happens in classes that Forge and NeoForge changed,
+     * it picks the wrong place. Setting them at the end is the next best thing.
+     */
+    private void startValues(Work work) {
+        ClassNode node = work.node;
+        MethodNode init = null;
+        for (MethodNode method : node.methods) {
+            if (method.name.equals("<init>")) init = method;
+        }
+        if (init == null || work.to.size() != 1) return;
+        ClassNode target = targetNode(work.to.get(0));
+        if (target == null) return;
+        List<String> constructors = new ArrayList<>();
+        boolean confusing = false;
+        for (MethodNode method : target.methods) {
+            if (!method.name.equals("<init>")) continue;
+            boolean toParent = false;
+            boolean own = false;
+            for (AbstractInsnNode insn : method.instructions) {
+                own |= insn.getOpcode() == NEW && ((TypeInsnNode) insn).desc.equals(target.name);
+                toParent |= insn.getOpcode() == INVOKESPECIAL && ((MethodInsnNode) insn).name.equals("<init>") && ((MethodInsnNode) insn).owner.equals(target.superName);
+            }
+            if (toParent) constructors.add("<init>" + method.desc);
+            confusing |= toParent && own;
+        }
+        AbstractInsnNode start = init.instructions.getFirst();
+        while (start != null && start.getOpcode() != INVOKESPECIAL) start = start.getNext();
+        if (!confusing || start == null) return;
+        MethodNode handler = new MethodNode(ACC_PRIVATE, Unique.prefix(modId, node.name) + "start", "(L" + CALLBACK + ";)V", null, null);
+        boolean any = false;
+        for (AbstractInsnNode insn = start.getNext(); insn != null; ) {
+            AbstractInsnNode next = insn.getNext();
+            init.instructions.remove(insn);
+            handler.instructions.add(insn);
+            if (insn instanceof VarInsnNode && ((VarInsnNode) insn).var > 0) ((VarInsnNode) insn).var++;
+            any |= insn.getOpcode() == PUTFIELD;
+            insn = next;
+        }
+        init.instructions.add(new InsnNode(RETURN));
+        init.localVariables = null;
+        if (!any) return;
+        handler.tryCatchBlocks.addAll(init.tryCatchBlocks);
+        init.tryCatchBlocks.clear();
+        AnnotationNode at = new AnnotationNode(AT);
+        set(at, "value", "RETURN");
+        AnnotationNode inject = new AnnotationNode(INJECT);
+        set(inject, "method", constructors);
+        set(inject, "at", new ArrayList<>(Collections.singletonList(at)));
+        handler.visibleAnnotations = new ArrayList<>(Collections.singletonList(inject));
+        node.methods.add(0, handler);
     }
 
     // Annotations.
@@ -513,8 +643,8 @@ final class MixinRewriter {
                         if (statics.get(key)) {
                             arguments[i] = new Handle(H_INVOKESTATIC, target, methods.get(key), handle.getDesc(), isInterface(target));
                         } else {
-                            MethodNode bridge = bridges.computeIfAbsent(key, k -> bridge(node, target, methods.get(k), k.substring(k.indexOf('('))));
-                            arguments[i] = new Handle(H_INVOKESTATIC, node.name, bridge.name, bridge.desc, (node.access & ACC_INTERFACE) != 0);
+                            boolean itf = isInterface(target);
+                            arguments[i] = new Handle(itf ? H_INVOKEINTERFACE : H_INVOKEVIRTUAL, target, methods.get(key), handle.getDesc(), itf);
                         }
                     }
                 }
@@ -528,9 +658,10 @@ final class MixinRewriter {
         return !p.isEmpty() && name.startsWith(p) ? name.substring(p.length()) : name;
     }
 
+    /** Takes a plain object, because the mixin's own type is gone once it is part of the game, and not every Mixin replaces it here. */
     private MethodNode bridge(ClassNode node, String target, String name, String desc) {
         MethodNode bridge = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, Unique.prefix(modId, node.name) + "shadow$" + name.replaceAll("[<>]", "_"),
-                "(L" + node.name + ";" + desc.substring(1), null, null);
+                "(Ljava/lang/Object;" + desc.substring(1), null, null);
         bridge.visitCode();
         bridge.visitVarInsn(ALOAD, 0);
         bridge.visitTypeInsn(CHECKCAST, target);
@@ -761,15 +892,22 @@ final class MixinRewriter {
         return one.equals(other) || host.isKind(one, other) || host.isKind(other, one);
     }
 
-    private MethodNode code(MemberInfo method) {
-        ClassNode node = targets.get(method.owner.name);
+    /** A class of the host with its code, or null. */
+    private ClassNode targetNode(String name) {
+        ClassNode node = targets.get(name);
         if (node == null) {
-            byte[] content = host.asSource().find(method.owner.name);
+            byte[] content = host.asSource().find(name);
             if (content == null) return null;
             node = new ClassNode();
             new ClassReader(content).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-            targets.put(method.owner.name, node);
+            targets.put(name, node);
         }
+        return node;
+    }
+
+    private MethodNode code(MemberInfo method) {
+        ClassNode node = targetNode(method.owner.name);
+        if (node == null) return null;
         for (MethodNode candidate : node.methods) {
             if (candidate.name.equals(method.name) && candidate.desc.equals(method.desc)) return candidate;
         }

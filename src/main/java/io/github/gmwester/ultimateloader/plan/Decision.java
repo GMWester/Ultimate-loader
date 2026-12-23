@@ -20,7 +20,7 @@ public final class Decision {
         this.reason = reason;
     }
 
-    Decision skippedBecause(String why) {
+    public Decision skippedBecause(String why) {
         return new Decision(file, mod, madeFor, Route.SKIP, why);
     }
 

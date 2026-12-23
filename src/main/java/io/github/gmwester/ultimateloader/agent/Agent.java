@@ -10,6 +10,7 @@ public final class Agent {
         Preparation preparation = new Preparation(System.getProperties());
         if (!preparation.run(args)) return;
         instrumentation.addTransformer(new FolderRedirect());
+        if (preparation.hasFabric()) instrumentation.addTransformer(new StartHook());
         if (!preparation.open().isEmpty()) instrumentation.addTransformer(new AccessOpener(preparation.open()));
     }
 }

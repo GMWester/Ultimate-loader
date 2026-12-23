@@ -12,6 +12,9 @@ import java.util.regex.Pattern;
 public final class FabricApi {
     private static final Pattern VERSION = Pattern.compile("<version>([^<]+)</version>");
 
+    /** The version of Fabric's loader whose public part is used where Fabric mods run without Fabric. */
+    public static final String LOADER = "0.20.1";
+
     private final Fetcher fetcher;
     private final String site;
 
@@ -24,9 +27,14 @@ public final class FabricApi {
         this.site = site;
     }
 
+    public Path loader() throws MissingData {
+        String file = "fabric-loader-" + LOADER + ".jar";
+        return fetcher.get(site + "net/fabricmc/fabric-loader/" + LOADER + "/" + file, null, "fabric-loader/" + file, "Fabric Loader");
+    }
+
     public Path forGame(McVersion game) throws MissingData {
         String folder = site + "net/fabricmc/fabric-api/fabric-api/";
-        Path list = fetcher.refresh(folder + "maven-metadata.xml", "fabric-api/versions.xml", "the list of Fabric API versions");
+        Path list = fetcher.recent(folder + "maven-metadata.xml", "fabric-api/versions.xml", "the list of Fabric API versions");
         String best;
         try {
             best = newest(new String(Files.readAllBytes(list), StandardCharsets.UTF_8), game);
