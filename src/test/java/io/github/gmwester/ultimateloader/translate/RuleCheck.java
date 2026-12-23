@@ -71,7 +71,7 @@ public final class RuleCheck {
         Universe universe = new Universe(new GameFiles(fetcher));
         List<Path> libraries = new ArrayList<>();
         for (int i = 3; i < args.length; i++) libraries.add(Paths.get(args[i]));
-        Game old = new Game(universe, fetcher, args[1], libraries);
+        Game old = new Game(universe, fetcher, args[1], new ArrayList<Path>()); // nobody fetches libraries for the old game
         Game now = new Game(universe, fetcher, args[2], libraries);
         String[] lines = Rules.shipped().split("\\R");
         int active = 0;

@@ -190,6 +190,17 @@ class RulesTest {
     }
 
     @Test
+    void aClassCanBeReplacedAlthoughTheHostHasOneOfThatName() throws Exception {
+        String[] before = {"package a; public class Post { public static Post ALL = new Post(); public Post with(String s) { return this; } public Object send(int n) { return null; } }"};
+        String[] after = {"package b; public class Post { public static void toAll(String s) { } }"};
+        Shims shims = new Shims(Sources.compile("package io.github.gmwester.ultimateloader.shims; public class Post { public static Post ALL = new Post(); String s; public Post with(String s) { this.s = s; return this; }"
+                + " public void send(int n) { s += n; } public void send(String t) { } public String toString() { return s; } }"));
+        // What it gives back has changed as well, and there are two of that name.
+        assertEquals("x7", play(before, after, "class! a/Post -> shims/Post\n",
+                "public class Mod { public static Object run() { a.Post p = a.Post.ALL.with(\"x\"); p.send(7); return p.toString(); } }", shims));
+    }
+
+    @Test
     void theGamesOwnClassIsMeantWhenALibraryHasOneOfTheSameName() throws Exception {
         String library = "package lib; public class Text { public static String of(String s) { return \"library\"; } }";
         assertEquals("game", play(new String[] {"package net.minecraft.a; public class Old { public static int N = 1; public static String of(String s) { return s; } }", library},

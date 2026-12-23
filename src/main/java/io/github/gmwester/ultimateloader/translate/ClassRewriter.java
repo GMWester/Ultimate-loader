@@ -201,6 +201,7 @@ public final class ClassRewriter extends Remapper {
     @Override
     public String map(String name) {
         if (own.contains(name)) return name;
+        if (rules != null && rules.isForced(name)) return shapes.at(rules.cls(name));
         String there = names.cls(name);
         if (there != null && !isLostLibrary(name, there)) return there;
         String instead = rules == null ? null : rules.cls(name);
@@ -218,12 +219,12 @@ public final class ClassRewriter extends Remapper {
 
     /** Whether a rule names another class for one that is gone. Its members are looked for there under the same names. */
     private boolean isReplaced(String name) {
-        return rules != null && rules.cls(name) != null && (names.cls(name) == null || isLostLibrary(name, names.cls(name)));
+        return rules != null && rules.cls(name) != null && (rules.isForced(name) || names.cls(name) == null || isLostLibrary(name, names.cls(name)));
     }
 
     private Target method(String from, String method, String desc) {
         Target there = names.method(from, method, desc);
-        return (there == null || there.owner.equals(from)) && isReplaced(from) ? new Target(map(from), method, mapMethodDesc(desc)) : there;
+        return (there == null || there.owner.equals(from) || rules != null && rules.isForced(from)) && isReplaced(from) ? new Target(map(from), method, mapMethodDesc(desc)) : there;
     }
 
     /** Type notes for reflection. Something missing in there is no reason to put up a stand-in. */
@@ -742,7 +743,7 @@ public final class ClassRewriter extends Remapper {
             if (found == null && !target.desc.equals(newDesc)) found = wide.method(there, target.name, target.desc);
             if (found == null) {
                 if (!wide.isComplete(there)) return new Call(opcode, there, target.name, newDesc, isInterface, false);
-                found = onlyOneNamed(there, target.name, isStatic);
+                found = onlyOneNamed(there, target.name, isStatic, newDesc);
             }
             boolean special = opcode == INVOKESPECIAL;
             if (found == null || isStatic && !found.isStatic() || special && found.isAbstract()) {
@@ -821,7 +822,14 @@ public final class ClassRewriter extends Remapper {
             if (owner != null && owner.isInterface() && use.member.isStatic() && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
         }
 
-        private MemberInfo onlyOneNamed(String owner, String method, boolean isStatic) {
+        /** The method of that name that takes the same and gives something else, or else the only one there is. */
+        private MemberInfo onlyOneNamed(String owner, String method, boolean isStatic, String desc) {
+            String takes = desc.substring(0, desc.indexOf(')') + 1);
+            for (ClassInfo above : wide.lineage(owner)) {
+                for (MemberInfo candidate : above.methodsNamed(method)) {
+                    if (candidate.isStatic() == isStatic && candidate.desc.startsWith(takes)) return candidate;
+                }
+            }
             MemberInfo only = null;
             for (ClassInfo above : wide.lineage(owner)) {
                 for (MemberInfo candidate : above.methodsNamed(method)) {
@@ -1019,7 +1027,7 @@ public final class ClassRewriter extends Remapper {
                     return;
                 }
                 Target target = names.field(from, field, desc);
-                if (target == null && isReplaced(from)) target = new Target(map(from), field, type);
+                if ((target == null || rules != null && rules.isForced(from)) && isReplaced(from)) target = new Target(map(from), field, type);
                 MemberInfo found = null;
                 if (target != null) {
                     for (ClassInfo above : wide.lineage(there)) {

@@ -5,6 +5,7 @@
 #   new Class(types)      a constructor
 #   Class.name(types)     a method. Without the types: a field, or else every method of that name
 #   class Old -> New      a class that was folded into another
+#   class! Old -> New     the same even when the host has a class of that name, which then does something else
 #
 #   A.b().c(types)        what is called on the result of another call
 #   nothing | this        nothing has to happen any more. "this" gives back the object it was called on
@@ -153,6 +154,7 @@ Level.dimensionTypeId() -> Level.dimensionTypeRegistration().unwrapKey()
 VertexConsumer.endVertex() -> nothing
 VertexConsumer.defaultColor(int, int, int, int) -> nothing
 VertexConsumer.unsetDefaultColor() -> nothing
+VertexConsumer.overlayCoords(int, int) -> VertexConsumer.setUv1(int, int)
 VertexConsumer.vertex(float, float, float, float, float, float, float, float, float, int, int, float, float, float) -> shims/Drawing.vertex
 VertexConsumer.putBulkData(PoseStack$Pose, BakedQuad, float, float, float, int, int) -> shims/Drawing.quad(VertexConsumer, PoseStack$Pose, BakedQuad, float, float, float, int, int)
 VertexConsumer.putBulkData(PoseStack$Pose, BakedQuad, float[], float, float, float, int[], int, boolean) -> shims/Drawing.quad(VertexConsumer, PoseStack$Pose, BakedQuad, float[], float, float, float, int[], int, boolean)
@@ -248,7 +250,7 @@ NumericTag.getAsByte() -> NumericTag.byteValue()
 NumericTag.getAsDouble() -> NumericTag.doubleValue()
 NumericTag.getAsFloat() -> NumericTag.floatValue()
 NumericTag.getAsNumber() -> NumericTag.box()
-Tag.getAsString() -> Tag.asString()
+nbt/Tag.getAsString() -> nbt/Tag.asString()
 new ClickEvent(ClickEvent$Action, String) -> shims/ChatEvents.click
 new HoverEvent(HoverEvent$Action, Object) -> shims/ChatEvents.hover
 
@@ -391,7 +393,7 @@ class SimpleChannel$MessageBuilder -> shims/SimpleChannel$MessageBuilder
 class NetworkRegistry$ChannelBuilder -> shims/ChannelBuilder
 class NetworkEvent$Context -> shims/NetworkContext
 class NetworkDirection -> shims/NetworkDirection
-class net/minecraftforge/network/PacketDistributor -> shims/PacketTargets
+class! net/minecraftforge/network/PacketDistributor -> shims/PacketTargets
 class PacketDistributor$PacketTarget -> shims/PacketTarget
 class PacketDistributor$TargetPoint -> shims/TargetPoint
 NetworkRegistry.newSimpleChannel(ResourceLocation, Supplier, Predicate, Predicate) -> shims/ChannelBuilder.newSimpleChannel

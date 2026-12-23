@@ -73,7 +73,10 @@ public final class Rules {
         }
     }
 
+    private static final List<String> MATH = java.util.Arrays.asList("Matrix3f", "Matrix4f", "Matrix4fStack", "Quaternionf", "Vector3f", "Vector4f");
+
     private final Map<String, String> classes = new HashMap<>();
+    private final Set<String> forced = new java.util.HashSet<>();
     /** By the old owner.name + desc. The first that fits is taken. */
     private final Map<String, List<Use>> members = new HashMap<>();
     /** By the two types with a {@code >} in between, in the host's names. */
@@ -181,13 +184,14 @@ public final class Rules {
                 rules.convert(sides[0].substring(8).trim(), sides[1], after, number);
                 continue;
             }
-            boolean cls = sides[0].startsWith("class ");
-            String left = (cls ? sides[0].substring(6) : sides[0]).trim();
+            boolean always = sides[0].startsWith("class! ");
+            boolean cls = always || sides[0].startsWith("class ");
+            String left = (always ? sides[0].substring(7) : cls ? sides[0].substring(6) : sides[0]).trim();
             for (int turn = 0; turn < (both ? 2 : 1); turn++) {
                 String from = turn == 0 ? left : sides[1].trim();
                 String to = turn == 0 ? sides[1].trim() : left;
                 for (String one : from.split("\\|")) {
-                    if (cls) rules.cls(one.trim(), to, oldShort, toOld, newNames, newShort, toNew);
+                    if (cls) rules.cls(one.trim(), to, always, oldShort, toOld, newNames, newShort, toNew);
                     else rules.member(one.trim(), to, before, after, number);
                 }
             }
@@ -245,13 +249,14 @@ public final class Rules {
         return name.startsWith("net/minecraft/") || name.startsWith("com/mojang/");
     }
 
-    private void cls(String from, String to, Map<String, List<String>> oldShort, NameMap toOld, Set<String> newNames, Map<String, List<String>> newShort, NameMap toNew) {
+    private void cls(String from, String to, boolean always, Map<String, List<String>> oldShort, NameMap toOld, Set<String> newNames, Map<String, List<String>> newShort, NameMap toNew) {
         String old = find(from, oldShort);
         if (old == null || newNames.contains(old)) return;
         for (String option : to.split("\\|")) {
             String there = find(option.trim(), newShort);
             if (there != null && (!there.startsWith(Shims.PLACE) || shims.works(there, "<clinit>", "()V") || !shims.has(there, "<clinit>"))) {
                 classes.put(toOld.cls(old), toNew.cls(there));
+                if (always) forced.add(toOld.cls(old));
                 return;
             }
         }
@@ -418,6 +423,7 @@ public final class Rules {
                 desc.append("ZBCSIJFD".charAt(primitive));
             } else {
                 String full = KNOWN.containsKey(type) ? KNOWN.get(type) : find(type, side.byShortName);
+                if (full == null && MATH.contains(type)) full = "org/joml/" + type; // the old game's libraries are not at hand
                 if (full == null) return null;
                 desc.append('L').append(full).append(';');
             }
@@ -429,6 +435,11 @@ public final class Rules {
     /** The class that took over from one that is gone, or null. */
     String cls(String old) {
         return classes.get(old);
+    }
+
+    /** Whether another class takes the place of this one even though the host has one that seems to be the same. */
+    boolean isForced(String old) {
+        return forced.contains(old);
     }
 
     List<Use> method(String owner, String name, String desc) {
