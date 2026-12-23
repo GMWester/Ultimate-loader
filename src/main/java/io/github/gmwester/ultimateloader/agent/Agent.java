@@ -31,6 +31,7 @@ public final class Agent {
         instrumentation.addTransformer(new FolderRedirect());
         if (preparation.start() != null) {
             instrumentation.addTransformer(new Watch());
+            instrumentation.addTransformer(new AnyCondition());
             Watch.begin(preparation.start());
         }
         if (preparation.hasFabric()) instrumentation.addTransformer(new StartHook());
