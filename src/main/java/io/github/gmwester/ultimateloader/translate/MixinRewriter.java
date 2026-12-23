@@ -1263,16 +1263,21 @@ final class MixinRewriter {
             return new Spot(Selector.write(null, selector.name, selector.amount, same.desc, false), same, names.desc(desc));
         }
         Target there = names.method(from, selector.name, desc == null ? "()V" : desc);
-        if (there == null) return null;
         String expected = desc == null ? null : names.desc(desc);
+        Target old = desc == null ? null : new Target(from, selector.name, desc);
+        if (there == null) {
+            MemberInfo renamed = target == null || desc == null ? null : lambda(target, selector.name, expected, old);
+            return renamed == null ? null : new Spot(Selector.write(null, renamed.name, selector.amount, renamed.desc, false), renamed, expected, old);
+        }
         if (target == null) return new Spot(Selector.write(null, there.name, selector.amount, selector.desc == null ? null : expected, false), null, expected);
-        MemberInfo found = lambda(target, there.name, expected, new Target(from, selector.name, desc));
+        MemberInfo found = desc == null ? null : lambda(target, there.name, expected, old);
         if (found == null) found = expected == null ? null : target.methods.get(there.name + expected);
         if (found == null) found = target.methods.get(there.name + there.desc);
         if (found == null) found = closest(target.methodsNamed(there.name), expected);
         if (found == null) return null;
+        if (old != null) found = larger(target, found, old);
         boolean brief = selector.desc == null && found.name.equals(there.name) && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
-        return new Spot(Selector.write(null, found.name, selector.amount, brief ? null : found.desc, false), found, expected, desc == null ? null : new Target(from, selector.name, desc));
+        return new Spot(Selector.write(null, found.name, selector.amount, brief ? null : found.desc, false), found, expected, old);
     }
 
     /**
@@ -1291,6 +1296,13 @@ final class MixinRewriter {
             if (method.name.startsWith(stem) && LAMBDA.matcher(method.name).matches() && method.desc.equals(desc)) alike.add(method);
         }
         if (named && alike.size() == 1) return alike.get(0);
+        if (named && alike.isEmpty()) {
+            // The method around it may have another name as well.
+            for (MemberInfo method : target.methods.values()) {
+                if (LAMBDA.matcher(method.name).matches() && method.desc.equals(desc)) alike.add(method);
+            }
+            named = false;
+        }
         if (before == null) return null;
         List<Places.Step> steps = Places.steps(before, names);
         MemberInfo best = null;
@@ -1304,6 +1316,30 @@ final class MixinRewriter {
             best = method;
         }
         return best;
+    }
+
+    /** A loader may give a method more to take, and leave one of the old shape that only calls it. What a mod is after is in the larger one then. */
+    private MemberInfo larger(ClassInfo target, MemberInfo method, Target old) {
+        MethodNode code = code(method);
+        List<Places.Step> steps = code == null ? null : Places.steps(code, null);
+        if (steps == null || steps.isEmpty() || steps.size() > 3) return method;
+        for (Places.Step step : steps) {
+            if (!(step.insn instanceof MethodInsnNode)) continue;
+            MethodInsnNode call = (MethodInsnNode) step.insn;
+            MemberInfo there = target.methods.get(call.name + call.desc);
+            if (!call.owner.equals(target.name) || !call.name.equals(method.name) || there == null || there == method || there.isStatic() != method.isStatic()) continue;
+            Type[] takes = Type.getArgumentTypes(method.desc);
+            Type[] more = Type.getArgumentTypes(call.desc);
+            if (more.length <= takes.length || !Type.getReturnType(call.desc).equals(Type.getReturnType(method.desc))) continue;
+            int next = 0;
+            for (Type type : more) next += next < takes.length && type.equals(takes[next]) ? 1 : 0;
+            MethodNode before = oldCode(old);
+            MethodNode now = code(there);
+            if (next < takes.length || before == null || now == null) continue;
+            List<Places.Step> was = Places.steps(before, names);
+            if (Places.alike(was, Places.steps(now, null)) > Places.alike(was, steps)) return there;
+        }
+        return method;
     }
 
     /** A method of the game the mod was made for, or null. */

@@ -184,4 +184,28 @@ class MovedPlacesTest extends MixinBench {
                 + " @Inject(method = \"set\", at = @At(value = \"INVOKE\", target = \"Ljava/lang/String;length()I\", shift = At.Shift.AFTER)) private void a(CallbackInfo ci, @Local(ordinal = 2) String last) { } }");
         assertTrue(has(node("mod/mixin/A"), "a"));
     }
+
+    @Test
+    void aMethodThatOnlyCallsItsLargerSelfIsFollowedThere() {
+        oldGame = new String[] {"package g; public class Player { public int open(String menu) { close(); send(menu); return 1; } public void close() {} public void send(String s) {} }"};
+        newGame = new String[] {"package g; public class Player { public int open(String menu) { return open(menu, (Runnable) null); } public int open(String menu, Runnable extra) { close(); send(menu); return 1; }"
+                + " public int open(long id) { return 0; } public void close() {} public void send(String s) {} }"};
+        translate(null, IMPORTS + "@Mixin(g.Player.class) public class A {"
+                + " @Redirect(method = \"open\", at = @At(value = \"INVOKE\", target = \"Lg/Player;close()V\")) private void stay(g.Player p) { }"
+                + " @Inject(method = \"open(Ljava/lang/String;)I\", at = @At(value = \"INVOKE\", target = \"Lg/Player;send(Ljava/lang/String;)V\")) private void sent(String menu, CallbackInfoReturnable<Integer> ci) { }"
+                + " @Inject(method = \"open(Ljava/lang/String;)I\", at = @At(\"HEAD\")) private void first(String menu, CallbackInfoReturnable<Integer> ci) { } }");
+        for (String[] each : new String[][] {{"stay", "Redirect"}, {"sent", "Inject"}, {"first", "Inject"}}) {
+            assertEquals("[open(Ljava/lang/String;Ljava/lang/Runnable;)I]", value(annotation(method(node("mod/mixin/A"), each[0]), each[1]), "method").toString(), each[0]);
+        }
+    }
+
+    @Test
+    void lambdasAreFoundEvenWhenTheirOldNameSaysNothing() {
+        // Fabric's names for them are numbers, and what Forge compiled anew has Java's own.
+        oldGame = new String[] {"package g; public class Game { public void a() {} public void b() {} public void run() { Runnable x = () -> a(); Runnable y = () -> b(); } }"};
+        newGame = new String[] {"package g; public class Game { public void a() {} public void b() {} public void extra() {} public void start() { Runnable n = () -> extra(); Runnable x = () -> a(); Runnable y = () -> b(); } }"};
+        translate(null, IMPORTS + "@Mixin(g.Game.class) public class A {"
+                + " @Inject(method = \"lambda$run$0\", at = @At(\"HEAD\")) private void first(CallbackInfo ci) { } }");
+        assertEquals("[lambda$start$1()V]", value(annotation(method(node("mod/mixin/A"), "first"), "Inject"), "method").toString());
+    }
 }
