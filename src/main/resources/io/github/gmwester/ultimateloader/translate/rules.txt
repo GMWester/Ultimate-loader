@@ -6,6 +6,7 @@
 #   Class.name(types)     a method. Without the types: a field, or else every method of that name
 #   class Old -> New      a class that was folded into another
 #   class! Old -> New     the same even when the host has a class of that name, which then does something else
+#   class! Old(I) -> New  the same when only the old one implements the interface I
 #
 #   A.b().c(types)        what is called on the result of another call
 #   nothing | this        nothing has to happen any more. "this" gives back the object it was called on
@@ -94,6 +95,8 @@ AbstractSelectionList.setRenderTopAndBottom(boolean) -> nothing
 AbstractSelectionList.setLeftPos(int) -> AbstractSelectionList.setX(int)
 ComponentContents.EMPTY -> PlainTextContents.EMPTY
 class LiteralContents -> PlainTextContents$LiteralContents
+class! Component$Serializer(JsonSerializer) -> shims/TextAdapter
+class! Style$Serializer(JsonSerializer) -> shims/StyleAdapter
 Component$Serializer.toJson(Component) -> shims/Texts.toJson
 Component$Serializer.toJsonTree(Component) -> shims/Texts.toTree
 Component$Serializer.fromJson(String) -> shims/Texts.fromJson
@@ -752,7 +755,14 @@ class NetworkDirection -> shims/NetworkDirection
 class! net/minecraftforge/network/PacketDistributor -> shims/PacketTargets
 class PacketDistributor$PacketTarget -> shims/PacketTarget
 class PacketDistributor$TargetPoint -> shims/TargetPoint
+class EventNetworkChannel -> shims/EventChannel
+class NetworkEvent -> shims/PacketEvent
+class NetworkEvent$ClientCustomPayloadEvent -> shims/PacketEvent$FromClient
+class NetworkEvent$ServerCustomPayloadEvent -> shims/PacketEvent$FromServer
+class ICustomPacket -> shims/BuiltPacket
+NetworkRegistry.ACCEPTVANILLA -> shims/ChannelBuilder.ACCEPTVANILLA
 NetworkRegistry.newSimpleChannel(ResourceLocation, Supplier, Predicate, Predicate) -> shims/ChannelBuilder.newSimpleChannel
+NetworkRegistry.newEventChannel(ResourceLocation, Supplier, Predicate, Predicate) -> shims/ChannelBuilder.newEventChannel
 NetworkRegistry.acceptMissingOr(String) -> shims/ChannelBuilder.acceptMissingOr(String)
 NetworkRegistry.acceptMissingOr(Predicate) -> shims/ChannelBuilder.acceptMissingOr(Predicate)
 NetworkHooks.openScreen(ServerPlayer, MenuProvider) -> Player.openMenu(MenuProvider)
@@ -789,6 +799,8 @@ class ConfigScreenHandler$ConfigScreenFactory -> IConfigScreenFactory
 new ConfigScreenHandler$ConfigScreenFactory(BiFunction) -> shims/ConfigScreens.of(BiFunction)
 new ConfigScreenHandler$ConfigScreenFactory(Function) -> shims/ConfigScreens.of(Function)
 IEventBus.post(Event) -> shims/Events.post
+IEventBus.register(Object) -> shims/Listeners.register
+IEventBus.unregister(Object) -> shims/Listeners.unregister
 Event.setCanceled(boolean) -> shims/Events.cancel
 Event.isCanceled() -> shims/Events.isCanceled
 Event.isCancelable() -> shims/Events.isCancelable

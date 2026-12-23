@@ -25,7 +25,7 @@ public final class LoaderApi {
     private static final Pattern VERSION = Pattern.compile("<version>([^<]+)</version>");
     /** What mods touch, as opposed to what starts the game. */
     private static final Pattern PARTS = Pattern.compile("(?:net\\.minecraftforge|net\\.neoforged|net\\.neoforged\\.fancymodloader):"
-            + "(?:eventbus|bus|forgespi|spi|fmlcore|fmlloader|loader|javafmllanguage|mergetool|mergetool-api):.*");
+            + "(?:eventbus|bus|forgespi|spi|fmlcore|fmlloader|loader|core|events|javafmllanguage|language-java|mergetool|mergetool-api):.*");
 
     private final Fetcher fetcher;
     private final String forge;

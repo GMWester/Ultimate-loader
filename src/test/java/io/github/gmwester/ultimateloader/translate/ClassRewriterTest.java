@@ -253,6 +253,22 @@ class ClassRewriterTest {
                 "package mod; @net.neoforged.fml.common.EventBusSubscriber public class Other { @net.neoforged.bus.api.SubscribeEvent public static void b(g.Hurt t) {} }"));
     }
 
+    /** Forge did not mind any of this. */
+    @Test
+    void classesThatListenToNothingAreNotRegistered() throws Exception {
+        String bus = "package net.neoforged.bus.api; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface SubscribeEvent { }";
+        String auto = "package net.neoforged.fml.common; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface EventBusSubscriber { }";
+        oldGame = newGame = new String[] {bus, auto, "package g; public class Tick { }"};
+        String mark = "package mod; @net.neoforged.fml.common.EventBusSubscriber public class ";
+        String on = " @net.neoforged.bus.api.SubscribeEvent ";
+        assertEquals("0 false, 0 false, 1 true, 1 true", play("package mod; public class Mod { static String count(Class<?> c) { int n = 0; for (java.lang.reflect.Method m : c.getDeclaredMethods()) if (m.isAnnotationPresent(net.neoforged.bus.api.SubscribeEvent.class)) n++;"
+                        + " return n + \" \" + c.isAnnotationPresent(net.neoforged.fml.common.EventBusSubscriber.class); }"
+                        + " public static Object run() { return count(Empty.class) + \", \" + count(Wrong.class) + \", \" + count(Mixed.class) + \", \" + count(Single.class); } }",
+                mark + "Empty { }", mark + "Wrong {" + on + "public void a(g.Tick t) { } }",
+                mark + "Mixed {" + on + "public static void a(g.Tick t) { }" + on + "public void b(g.Tick t) { }" + on + "private static void c(g.Tick t) { } }",
+                mark + "Single { public static final Single INSTANCE = new Single();" + on + "public void a(g.Tick t) { } }"));
+    }
+
     @Test
     void idsInTextsAreFollowed() {
         Map<String, byte[]> game = Sources.compile("package net.minecraft; public class World { public int f_12_; public void method_34() {} }");

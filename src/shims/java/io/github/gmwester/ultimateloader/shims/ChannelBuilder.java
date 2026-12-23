@@ -6,6 +6,10 @@ import net.minecraft.resources.ResourceLocation;
 
 /** Where Forge's mods got their {@link SimpleChannel} from. */
 public final class ChannelBuilder {
+    /** What Forge's versions of a channel were when the other side had none, or was not modded at all. */
+    public static final String ABSENT = "ABSENT";
+    public static final String ACCEPTVANILLA = "ALLOWVANILLA";
+
     private final ResourceLocation name;
     private Supplier<String> version = () -> "1";
 
@@ -17,8 +21,12 @@ public final class ChannelBuilder {
         return new SimpleChannel(name, version.get());
     }
 
+    public static EventChannel newEventChannel(ResourceLocation name, Supplier<String> version, Predicate<String> client, Predicate<String> server) {
+        return new EventChannel(name, version.get());
+    }
+
     public static Predicate<String> acceptMissingOr(String version) {
-        return acceptMissingOr(version::equals);
+        return acceptMissingOr(Predicate.isEqual(version));
     }
 
     public static Predicate<String> acceptMissingOr(Predicate<String> versions) {
@@ -40,6 +48,10 @@ public final class ChannelBuilder {
 
     public ChannelBuilder serverAcceptedVersions(Predicate<String> versions) {
         return this;
+    }
+
+    public EventChannel eventNetworkChannel() {
+        return new EventChannel(name, version.get());
     }
 
     public SimpleChannel simpleChannel() {

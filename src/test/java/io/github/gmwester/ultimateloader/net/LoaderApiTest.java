@@ -72,6 +72,24 @@ class LoaderApiTest {
     }
 
     @Test
+    void theFirstNeoForgeCutItselfIntoMoreFiles() throws Exception {
+        String site = dir.toUri() + "site/";
+        Path folder = dir.resolve("site/net/neoforged/forge");
+        Files.createDirectories(folder);
+        Files.write(folder.resolve("maven-metadata.xml"), "<version>1.20.1-47.1.106</version>".getBytes(StandardCharsets.UTF_8));
+        Jars.write(folder.resolve("1.20.1-47.1.106/forge-1.20.1-47.1.106-universal.jar"), "a", "");
+        StringBuilder all = new StringBuilder();
+        for (String part : new String[] {"loader", "earlydisplay", "events", "core", "language-java"}) {
+            all.append(all.length() == 0 ? "" : ",").append("{\"name\":\"net.neoforged.fancymodloader:").append(part).append(":47.2.2\"}");
+            Jars.write(dir.resolve("site/net/neoforged/fancymodloader/" + part + "/47.2.2/" + part + "-47.2.2.jar"), "a", "");
+        }
+        Jars.write(folder.resolve("1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar"), "version.json", "{\"libraries\":[" + all + "]}");
+        List<Path> jars = new LoaderApi(new Fetcher(dir.resolve("cache")), site, site).jars(Loader.NEOFORGE, McVersion.parse("1.20.1"));
+        assertEquals("[forge-1.20.1-47.1.106-universal.jar, loader-47.2.2.jar, events-47.2.2.jar, core-47.2.2.jar, language-java-47.2.2.jar]",
+                jars.stream().map(p -> p.getFileName().toString()).collect(Collectors.toList()).toString());
+    }
+
+    @Test
     void oldForgeIsOneFile() throws Exception {
         String site = dir.toUri() + "site/";
         Path folder = dir.resolve("site/net/minecraftforge/forge");

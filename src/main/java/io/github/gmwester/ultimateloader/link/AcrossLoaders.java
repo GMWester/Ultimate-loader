@@ -46,9 +46,11 @@ public final class AcrossLoaders extends NameMap {
 
     @Override
     public synchronized String cls(String name) {
-        if (!from.contains(name) || to.get(name) != null) return name;
+        boolean known = from.contains(name);
+        if (!known && !name.startsWith("net/minecraftforge/") && !name.startsWith("net/neoforged/") || to.get(name) != null) return name;
         if (!found.containsKey(name)) found.put(name, search(name));
-        return found.get(name);
+        String there = found.get(name);
+        return there == null && !known ? name : there;
     }
 
     private String search(String name) {

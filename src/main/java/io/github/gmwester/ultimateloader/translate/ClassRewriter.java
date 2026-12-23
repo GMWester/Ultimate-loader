@@ -523,9 +523,14 @@ public final class ClassRewriter extends Remapper {
             notes.remark("It says that it does not support this version, and was made to try anyway.");
         }
 
-        /** Event buses refuse a class altogether when one of its handlers is for an event that cannot happen. */
+        /**
+         * Event buses refuse a class altogether when one of its handlers is for an event that cannot happen, or can never be called.
+         * Forge used to pass over those, and over classes that have none.
+         */
         private void dropHandlers() {
-            boolean any = false;
+            boolean marked = node.visibleAnnotations != null && node.visibleAnnotations.stream().anyMatch(a -> a.desc.endsWith("EventBusSubscriber;"));
+            // In Kotlin there can be an object right with the class, and it is that object which listens.
+            boolean object = node.fields.stream().anyMatch(f -> (f.access & ACC_STATIC) != 0 && f.name.equals("INSTANCE") && f.desc.equals("L" + name + ";"));
             boolean left = false;
             for (MethodNode method : node.methods) {
                 if (method.visibleAnnotations == null) continue;
@@ -533,15 +538,15 @@ public final class ClassRewriter extends Remapper {
                 for (java.util.Iterator<AnnotationNode> it = method.visibleAnnotations.iterator(); it.hasNext(); ) {
                     AnnotationNode mark = it.next();
                     if (!mark.desc.endsWith("/SubscribeEvent;")) continue;
-                    any = true;
                     String event = takes.length == 1 && takes[0].getSort() == Type.OBJECT ? takes[0].getInternalName() : null;
                     ClassInfo info = event == null ? null : wide.get(event);
                     boolean never = event != null && standIns.isStandIn(event) || info != null && info.isAbstract() && mark.desc.startsWith("Lnet/neoforged/");
-                    if (never) it.remove();
+                    boolean unreachable = marked && !object && ((method.access & ACC_STATIC) == 0 || (method.access & ACC_PUBLIC) == 0);
+                    if (never || unreachable) it.remove();
                     else left = true;
                 }
             }
-            if (any && !left && node.visibleAnnotations != null) node.visibleAnnotations.removeIf(a -> a.desc.endsWith("EventBusSubscriber;"));
+            if (marked && !left) node.visibleAnnotations.removeIf(a -> a.desc.endsWith("EventBusSubscriber;"));
         }
 
         /** Finds what is left to Java to run later. Nobody is there to catch a failure in that, and the game may wait for it. */

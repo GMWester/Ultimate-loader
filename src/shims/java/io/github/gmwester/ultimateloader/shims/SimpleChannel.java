@@ -91,7 +91,7 @@ public final class SimpleChannel {
     }
 
     /** Since 1.21.5 the two directions have a handler each. */
-    private static void open(PayloadRegistrar registrar, CustomPacketPayload.Type<RawPayload> type, RawCodec codec, IPayloadHandler<RawPayload> handler) {
+    static void open(PayloadRegistrar registrar, CustomPacketPayload.Type<RawPayload> type, RawCodec codec, IPayloadHandler<RawPayload> handler) {
         for (Method method : PayloadRegistrar.class.getMethods()) {
             if (!method.getName().equals("playBidirectional") || method.getParameterTypes().length != 4) continue;
             try {

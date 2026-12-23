@@ -60,6 +60,16 @@ class RulesTest {
     }
 
     @Test
+    void whatOnlyKeptItsNameCanBeReplacedAnyway() throws Exception {
+        String[] before = {"package g; public class Writer implements java.util.function.Supplier<String> { public String get() { return \"json\"; } }"};
+        String[] after = {"package g; public class Writer { }", "package g; public class Other implements java.util.function.Supplier<String> { public String get() { return \"new\"; } }"};
+        String mod = "public class Mod { public static Object run() throws Exception { Object w = new g.Writer(); return w instanceof java.util.function.Supplier ? ((java.util.function.Supplier<?>) w).get() : \"nothing\"; } }";
+        assertEquals("nothing", play(before, after, "class! Writer -> Other", mod), "one of the same name in the same place is taken for the same");
+        assertEquals("new", play(before, after, "class! Writer(Supplier) -> Other", mod));
+        assertEquals("json", play(before, new String[] {before[0], after[1]}, "class! Writer(Supplier) -> Other", mod), "here it still is what it was");
+    }
+
+    @Test
     void classesThatWereFoldedIntoOthers() throws Exception {
         assertEquals("lit x!", play(new String[] {"package g; public class Text { public String s() { return \"\"; } }",
                         "package g; public class Literal extends Text { final String t; public Literal(String t) { this.t = t; } public String s() { return t; } public Literal loud() { return this; } }"},

@@ -197,7 +197,7 @@ public final class Rules {
                 String from = turn == 0 ? left : sides[1].trim();
                 String to = turn == 0 ? sides[1].trim() : left;
                 for (String one : from.split("\\|")) {
-                    if (cls) rules.cls(one.trim(), to, always, oldShort, toOld, newNames, newShort, toNew);
+                    if (cls) rules.cls(one.trim(), to, always, old, now, oldShort, toOld, newNames, newShort, toNew);
                     else rules.member(one.trim(), to, before, after, number);
                 }
             }
@@ -251,13 +251,21 @@ public final class Rules {
         return several == 1 ? found : null;
     }
 
+    private static boolean implementsOne(GameIndex classes, String name, String itf) {
+        ClassInfo info = classes.get(name);
+        return info != null && info.interfaces.stream().anyMatch(i -> i.endsWith("/" + itf));
+    }
+
     private static boolean isGame(String name) {
         return name.startsWith("net/minecraft/") || name.startsWith("com/mojang/");
     }
 
-    private void cls(String from, String to, boolean always, Map<String, List<String>> oldShort, NameMap toOld, Set<String> newNames, Map<String, List<String>> newShort, NameMap toNew) {
-        String old = find(from, oldShort);
-        if (old == null || newNames.contains(old)) return;
+    private void cls(String from, String to, boolean always, GameIndex was, GameIndex is, Map<String, List<String>> oldShort, NameMap toOld, Set<String> newNames, Map<String, List<String>> newShort,
+            NameMap toNew) {
+        int bracket = from.indexOf('(');
+        String old = find(bracket < 0 ? from : from.substring(0, bracket), oldShort);
+        if (old == null) return;
+        if (bracket < 0 ? newNames.contains(old) : !implementsOne(was, old, from.substring(bracket + 1, from.length() - 1)) || implementsOne(is, old, from.substring(bracket + 1, from.length() - 1))) return;
         for (String option : to.split("\\|")) {
             String there = find(option.trim(), newShort);
             if (there != null && (!there.startsWith(Shims.PLACE) || shims.works(there, "<clinit>", "()V") || !shims.has(there, "<clinit>"))) {
