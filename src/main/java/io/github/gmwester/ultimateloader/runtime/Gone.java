@@ -101,6 +101,33 @@ public final class Gone {
         return all;
     }
 
+    /**
+     * Everything in one list, and what only the other has. For lists of small records that begin with the
+     * name of what they are about.
+     */
+    public static List<Object> both(List<?> first, List<?> second) {
+        List<Object> all = new ArrayList<>(first);
+        Set<Object> known = new java.util.HashSet<>();
+        for (Object entry : first) known.add(subject(entry));
+        for (Object entry : second) {
+            if (known.add(subject(entry))) all.add(entry);
+        }
+        return all;
+    }
+
+    private static Object subject(Object entry) {
+        for (java.lang.reflect.Field field : entry.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            try {
+                field.setAccessible(true);
+                return field.get(entry);
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                break;
+            }
+        }
+        return entry;
+    }
+
     public static Object or(Object first, Object second) {
         return first != null ? first : second;
     }

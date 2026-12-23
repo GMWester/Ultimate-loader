@@ -1,5 +1,10 @@
 # Changes to the game that only make sense on Fabric itself. Forge and NeoForge do the same in their own way,
 # or their game is put together differently. Each line is a mixin class, mostly from Fabric API.
+#
+#   both Class.method     stays, but adds to the list it is given instead of replacing it
 
 # Looks for the game's own jar on the disk, which Forge has taken apart.
 net/fabricmc/fabric/mixin/resource/loader/DefaultResourcePackMixin
+
+# The registries that data packs fill. Forge and NeoForge have some of their own.
+both net/fabricmc/fabric/mixin/registry/sync/SaveLoadingMixin.modifyLoadedEntries

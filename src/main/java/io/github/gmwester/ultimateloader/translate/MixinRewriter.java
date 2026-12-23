@@ -296,7 +296,7 @@ final class MixinRewriter {
                 String internal = pack + name.toString().replace('.', '/');
                 byte[] content = result.classes.get(internal);
                 if (content == null) continue;
-                if (unwanted.contains(internal)) {
+                if (unwanted.contains(internal)) { // the host does it itself
                     result.classes.remove(internal);
                     continue;
                 }
@@ -394,6 +394,9 @@ final class MixinRewriter {
                 }
             }
         }
+        for (MethodNode method : new ArrayList<>(node.methods)) {
+            if (unwanted.contains("both " + node.name + "." + method.name)) both(node, method);
+        }
         List<MethodNode> added = new ArrayList<>();
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
@@ -408,6 +411,29 @@ final class MixinRewriter {
         if (only == null) nameShadows(work);
         put(node);
         return true;
+    }
+
+    /** Has a handler that gives another list add to the one it is given instead. */
+    private void both(ClassNode node, MethodNode handler) {
+        String list = "Ljava/util/List;";
+        if (!handler.desc.equals("(" + list + ")" + list)) return;
+        boolean isStatic = (handler.access & ACC_STATIC) != 0;
+        MethodNode front = new MethodNode(handler.access, handler.name, handler.desc, null, null);
+        front.visibleAnnotations = handler.visibleAnnotations;
+        front.invisibleAnnotations = handler.invisibleAnnotations;
+        handler.visibleAnnotations = null;
+        handler.invisibleAnnotations = null;
+        handler.name = Unique.prefix(modId, node.name) + handler.name;
+        int local = isStatic ? 0 : 1;
+        front.visitCode();
+        front.visitVarInsn(ALOAD, local);
+        if (!isStatic) front.visitVarInsn(ALOAD, 0);
+        front.visitVarInsn(ALOAD, local);
+        front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, node.name, handler.name, handler.desc, (node.access & ACC_INTERFACE) != 0);
+        front.visitMethodInsn(INVOKESTATIC, shapes.helper(), "both", "(" + list + list + ")" + list, false);
+        front.visitInsn(ARETURN);
+        front.visitMaxs(0, 0);
+        node.methods.add(front);
     }
 
     /** Whether the Mixin of this host accepts a handler in such a place. It would turn the whole mixin down otherwise. */

@@ -98,7 +98,7 @@ final class Translations {
         this.universe = new Universe(new GameFiles(fetcher));
         surroundings.append(host).append(' ').append(System.getProperty("java.class.version")).append(' ').append(build());
         Collections.addAll(present, "minecraft", "java", "fabricloader");
-        for (Path own : HostClasses.own(host)) include(ModReader.read(own), nativeJars);
+        for (Path own : HostClasses.own(host)) include(ModReader.read(own), nativeJars, true);
         for (ModFile file : native_) {
             surroundings.append(' ').append(file.sha256());
             include(file, nativeJars);
@@ -191,14 +191,19 @@ final class Translations {
     }
 
     private void include(ModFile file, List<Path> jars) throws IOException {
+        include(file, jars, false);
+    }
+
+    /** @param own whether it belongs to the host itself, whatever its description looks like */
+    private void include(ModFile file, List<Path> jars, boolean own) throws IOException {
         jars.add(file.path());
         for (ModInfo mod : file.identities()) {
-            if (jars == nativeJars && !host.runs(mod.loader)) continue;
+            if (jars == nativeJars && !own && !host.runs(mod.loader)) continue;
             present.add(mod.id);
             present.addAll(mod.provides);
             for (String nested : mod.nestedJars) {
                 Path unpacked = unpack(file.path(), nested);
-                if (unpacked != null) include(ModReader.read(unpacked), jars);
+                if (unpacked != null) include(ModReader.read(unpacked), jars, own);
             }
         }
     }

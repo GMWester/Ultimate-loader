@@ -140,4 +140,23 @@ class CallHandlersTest extends MixinBench {
             if (method.getName().equals("worse")) assertEquals(true, last); // what the game had stays
         }
     }
+
+    @Test
+    void aListOfTheHostIsAddedToInsteadOfReplaced() throws Exception {
+        oldGame = new String[] {"package g; public class Entry { public final String key; public final int from; public Entry(String key, int from) { this.key = key; this.from = from; } public String toString() { return key + from; } }",
+                "package g; public class Loader { public java.util.List load(java.util.List l) { return l; } public java.util.List run() { return load(null); } }"};
+        newGame = oldGame;
+        unwanted = java.util.Collections.singleton("both mod/mixin/A.all");
+        translate(null, IMPORTS + "@Mixin(g.Loader.class) public class A { @ModifyArg(method = \"run\", at = @At(value = \"INVOKE\", target = \"Lg/Loader;load(Ljava/util/List;)Ljava/util/List;\")) public java.util.List all(java.util.List l)"
+                + " { return java.util.Arrays.asList(new g.Entry(\"a\", 2), new g.Entry(\"b\", 2)); } }");
+        assertNotNull(annotation(front("all"), "ModifyArg"));
+        Map<String, byte[]> all = new TreeMap<>(Sources.compile(ANNOTATIONS));
+        all.putAll(Sources.compile(newGame));
+        all.putAll(classes);
+        ClassLoader loader = Sources.loader(all);
+        Object a = loader.loadClass("g.Entry").getConstructors()[0].newInstance("a", 1);
+        Object c = loader.loadClass("g.Entry").getConstructors()[0].newInstance("c", 1);
+        Object self = loader.loadClass("mod.mixin.A").getDeclaredConstructor().newInstance();
+        assertEquals("[a1, c1, b2]", self.getClass().getMethod("all", List.class).invoke(self, Arrays.asList(a, c)).toString());
+    }
 }
