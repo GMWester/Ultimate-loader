@@ -52,6 +52,11 @@ final class MixinRewriter {
     private static final String OVERWRITE = "Lorg/spongepowered/asm/mixin/Overwrite;";
     private static final String ACCESSOR = "Lorg/spongepowered/asm/mixin/gen/Accessor;";
     private static final String INVOKER = "Lorg/spongepowered/asm/mixin/gen/Invoker;";
+    /** How many steps may have taken the place of one for the place still to be clear. */
+    private static final int FEW = 5;
+    private static final String OPERATION = "com/llamalad7/mixinextras/injector/wrapoperation/Operation";
+    private static final String OPERATION_WRAPPER = "Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;";
+    private static final java.util.regex.Pattern LAMBDA = java.util.regex.Pattern.compile("lambda\\$.*\\$\\d+");
     private static final String INJECT = "Lorg/spongepowered/asm/mixin/injection/Inject;";
     private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
     private static final String CALLBACK = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
@@ -91,6 +96,10 @@ final class MixinRewriter {
     private Rules rules;
     private Set<String> unwanted = Collections.emptySet();
     private Map<String, byte[]> originals = Collections.emptyMap();
+    /** Classes of the game the mod was made for, as far as they were looked at. */
+    private final Map<String, ClassNode> olds = new HashMap<>();
+    /** Why the change that is being looked at does not fit. For whoever works on this loader. */
+    private String why = "";
     private boolean adapted;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
@@ -352,8 +361,13 @@ final class MixinRewriter {
         }
 
         void drop(String what) {
-            notes.add(Notes.Kind.MIXIN, node.name + "." + what);
+            notes.add(Notes.Kind.MIXIN, node.name + "." + what + (why.isEmpty() ? "" : " - " + why));
         }
+    }
+
+    private boolean because(String reason) {
+        why = reason;
+        return true;
     }
 
     /** Returns whether the class stays a mixin. */
@@ -417,7 +431,12 @@ final class MixinRewriter {
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
             AnnotationNode injector = injector(method);
-            if (injector != null && (needsLost(node, method) || !allowed(node, injector) || !inject(work, method, injector, added))) {
+            why = "";
+            if (injector != null && (needsLost(node, method) && because("it needs something that is gone")
+                    || !interfaces && (node.access & ACC_INTERFACE) != 0 && because("this Mixin takes no handlers in interfaces")
+                    || !takesPlace(injector) && !canWrap(work, injector) && because("this Mixin takes no such place in a constructor")
+                    || !inject(work, method, injector, added)
+                    || !takesPlace(injector) && !wrap(work, method, injector, added) && because("the call in the constructor cannot be wrapped"))) {
                 work.drop(method.name + method.desc);
                 it.remove();
                 if (unwanted.contains("whole " + name)) {
@@ -493,8 +512,7 @@ final class MixinRewriter {
     }
 
     /** Whether the Mixin of this host accepts a handler in such a place. It would turn the whole mixin down otherwise. */
-    private boolean allowed(ClassNode node, AnnotationNode injector) {
-        if (!interfaces && (node.access & ACC_INTERFACE) != 0) return false;
+    private boolean takesPlace(AnnotationNode injector) {
         if (constructors || !injector.desc.equals(INJECT)) return true;
         boolean constructor = false;
         for (Object text : list(value(injector, "method"))) constructor |= text.toString().contains("<init>");
@@ -503,6 +521,154 @@ final class MixinRewriter {
             if (!String.valueOf(value((AnnotationNode) at, "value")).matches("RETURN|TAIL")) return false;
         }
         return true;
+    }
+
+    /** Whether a place in a constructor is one that can be reached by wrapping what happens there. */
+    private boolean canWrap(Work work, AnnotationNode injector) {
+        List<?> ats = list(value(injector, "at"));
+        if (ats.size() != 1 || work.to.size() != 1 || Boolean.TRUE.equals(value(injector, "cancellable")) || host.get(OPERATION) == null) return false;
+        AnnotationNode at = (AnnotationNode) ats.get(0);
+        return String.valueOf(value(at, "value")).matches("INVOKE|INVOKE_ASSIGN|FIELD") && value(at, "by") == null;
+    }
+
+    /** Makes a handler for a place in a constructor one that is given the call there, makes it, and calls the original handler before or after. */
+    private boolean wrap(Work work, MethodNode handler, AnnotationNode injector, List<MethodNode> added) {
+        MethodNode marked = injector(handler) == injector ? handler : added.isEmpty() ? null : added.get(added.size() - 1);
+        Selector constructor = Selector.parse(list(value(injector, "method")).get(0).toString());
+        ClassInfo target = host.get(work.to.get(0));
+        if (marked == null || injector(marked) != injector || constructor == null || target == null) return false;
+        List<MemberInfo> all = target.methodsNamed("<init>");
+        MemberInfo method = constructor.desc != null ? target.methods.get("<init>" + constructor.desc) : all.size() == 1 ? all.get(0) : null;
+        AnnotationNode at = (AnnotationNode) list(value(injector, "at")).get(0);
+        AbstractInsnNode step = method == null ? null : callAt(code(method), at);
+        if (step == null || step instanceof MethodInsnNode && ((MethodInsnNode) step).name.equals("<init>")) return false;
+        boolean after = shift(at).equals("AFTER") || "INVOKE_ASSIGN".equals(value(at, "value"));
+
+        Type[] takes = Type.getArgumentTypes(marked.desc);
+        int callback = Locals.callback(takes);
+        List<Type> now = new ArrayList<>(Arrays.asList(Places.takes(step)));
+        int operation = now.size();
+        now.add(Type.getObjectType(OPERATION));
+        int[] where = new int[takes.length];
+        for (int i = 0; i < takes.length; i++) {
+            where[i] = now.size();
+            if (i != callback) now.add(takes[i]);
+        }
+        Type gives = Places.gives(step);
+        MethodNode front = new MethodNode(marked.access & ~(ACC_PUBLIC | ACC_PROTECTED) | ACC_PRIVATE, marked.name, Type.getMethodDescriptor(gives, now.toArray(new Type[0])), null, null);
+        int[] local = new int[now.size() + 1];
+        local[0] = 1;
+        for (int i = 0; i < now.size(); i++) local[i + 1] = local[i] + now.get(i).getSize();
+        marked.name = Unique.prefix(modId, work.node.name) + marked.name;
+        String info = takes[callback].getInternalName();
+        Runnable call = () -> {
+            front.visitVarInsn(ALOAD, 0);
+            for (int i = 0; i < takes.length; i++) {
+                if (i != callback) {
+                    front.visitVarInsn(takes[i].getOpcode(ILOAD), local[where[i]]);
+                    continue;
+                }
+                front.visitTypeInsn(NEW, info);
+                front.visitInsn(DUP);
+                front.visitLdcInsn("<init>");
+                front.visitInsn(ICONST_0);
+                front.visitMethodInsn(INVOKESPECIAL, info, "<init>", "(Ljava/lang/String;Z)V", false);
+            }
+            front.visitMethodInsn(INVOKESPECIAL, work.node.name, marked.name, marked.desc, false);
+        };
+        front.visitCode();
+        if (!after) call.run();
+        front.visitVarInsn(ALOAD, local[operation]);
+        Shapes.pack(front, now.subList(0, operation).toArray(new Type[0]), 1);
+        front.visitMethodInsn(INVOKEINTERFACE, OPERATION, "call", "([Ljava/lang/Object;)Ljava/lang/Object;", true);
+        if (gives.getSort() == Type.VOID) front.visitInsn(POP);
+        else Shapes.unpack(front, gives);
+        if (after && gives.getSort() != Type.VOID) front.visitVarInsn(gives.getOpcode(ISTORE), local[now.size()]);
+        if (after) call.run();
+        if (after && gives.getSort() != Type.VOID) front.visitVarInsn(gives.getOpcode(ILOAD), local[now.size()]);
+        front.visitInsn(gives.getOpcode(IRETURN));
+        front.visitMaxs(0, 0);
+
+        AnnotationNode wrap = new AnnotationNode(OPERATION_WRAPPER);
+        set(wrap, "method", value(injector, "method"));
+        if ("INVOKE_ASSIGN".equals(value(at, "value"))) set(at, "value", "INVOKE");
+        set(at, "shift", null);
+        set(wrap, "at", new ArrayList<>(Collections.singletonList(at)));
+        if (value(injector, "slice") != null) set(wrap, "slice", value(injector, "slice"));
+        set(wrap, "require", 0);
+        front.visibleAnnotations = new ArrayList<>(Collections.singletonList(wrap));
+        front.visibleParameterAnnotations = moved(marked.visibleParameterAnnotations, where, callback, now.size());
+        front.invisibleParameterAnnotations = moved(marked.invisibleParameterAnnotations, where, callback, now.size());
+        marked.visibleParameterAnnotations = marked.invisibleParameterAnnotations = null;
+        marked.visibleAnnotableParameterCount = marked.invisibleAnnotableParameterCount = 0;
+        for (List<AnnotationNode> annotations : Arrays.asList(marked.visibleAnnotations, marked.invisibleAnnotations)) {
+            if (annotations != null) annotations.remove(injector);
+        }
+        added.add(front);
+        return true;
+    }
+
+    /** What comes after a call and after its result has been put into a variable. */
+    private static AbstractInsnNode behindAssignment(AbstractInsnNode call) {
+        AbstractInsnNode next = call.getNext();
+        while (next != null && (next.getOpcode() < 0 || next.getOpcode() == CHECKCAST) && next.getNext() != null) next = next.getNext();
+        return next != null && next.getOpcode() >= ISTORE && next.getOpcode() <= ASTORE && next.getNext() != null ? next.getNext() : call.getNext();
+    }
+
+    /** The call or field a place is about, whether it is before or after it. */
+    private AbstractInsnNode callAt(MethodNode code, AnnotationNode at) {
+        AnnotationNode there = new AnnotationNode(at.desc);
+        for (String key : new String[] {"value", "target", "ordinal"}) {
+            Object value = value(at, key);
+            if (value != null) set(there, key, value.equals("INVOKE_ASSIGN") ? "INVOKE" : value);
+        }
+        List<AbstractInsnNode> places = placesIn(code, there, null);
+        return places.isEmpty() ? null : places.get(0);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static List<AnnotationNode>[] moved(List<AnnotationNode>[] marks, int[] where, int without, int size) {
+        if (marks == null) return null;
+        List<AnnotationNode>[] now = new List[size];
+        for (int i = 0; i < where.length && i < marks.length; i++) {
+            if (i != without) now[where[i]] = marks[i];
+        }
+        return now;
+    }
+
+    /** The instructions a place means. None when that cannot be told. */
+    private List<AbstractInsnNode> placesIn(MethodNode code, AnnotationNode at, Work old) {
+        List<AbstractInsnNode> places = new ArrayList<>();
+        String kind = String.valueOf(value(at, "value"));
+        Object ordinal = value(at, "ordinal");
+        if (code == null || code.instructions.size() == 0) return places;
+        if (kind.equals("HEAD")) {
+            places.add(code.instructions.getFirst());
+            return places;
+        }
+        if (kind.equals("RETURN") || kind.equals("TAIL")) {
+            for (AbstractInsnNode insn : code.instructions) {
+                if (insn.getOpcode() >= IRETURN && insn.getOpcode() <= RETURN) places.add(insn);
+            }
+            if (kind.equals("TAIL") && places.size() > 1) places = places.subList(places.size() - 1, places.size());
+        } else if (kind.matches("INVOKE|INVOKE_ASSIGN|FIELD") && value(at, "target") != null) {
+            String text = value(at, "target").toString();
+            Selector wanted = Selector.parse(old == null ? text : old.known(text));
+            if (wanted == null) return places;
+            for (Places.Step step : Places.steps(code, null)) {
+                boolean field = step.insn instanceof FieldInsnNode;
+                String owner = field ? ((FieldInsnNode) step.insn).owner : ((MethodInsnNode) step.insn).owner;
+                String name = field ? ((FieldInsnNode) step.insn).name : ((MethodInsnNode) step.insn).name;
+                String desc = field ? ((FieldInsnNode) step.insn).desc : ((MethodInsnNode) step.insn).desc;
+                if (field != kind.equals("FIELD") || !name.equals(wanted.name) || wanted.owner != null && !owner.equals(wanted.owner) || wanted.desc != null && !desc.equals(wanted.desc)) continue;
+                int by = shift(at).equals("AFTER") ? 1 : shift(at).equals("BY") && value(at, "by") instanceof Integer ? (Integer) value(at, "by") : 0;
+                int place = code.instructions.indexOf(step.insn) + by;
+                if (kind.equals("INVOKE_ASSIGN")) places.add(behindAssignment(step.insn));
+                else if (place >= 0 && place < code.instructions.size()) places.add(code.instructions.get(place));
+            }
+        }
+        if (!(ordinal instanceof Integer) || (Integer) ordinal < 0) return places;
+        return (Integer) ordinal < places.size() ? places.subList((Integer) ordinal, (Integer) ordinal + 1) : new ArrayList<>();
     }
 
     private boolean target(Work work, String name) {
@@ -972,16 +1138,47 @@ final class MixinRewriter {
     }
 
     private boolean inject(Work work, MethodNode handler, AnnotationNode injector, List<MethodNode> added) {
+        int before = added.size();
+        if (place(work, handler, injector, added)) return true;
+        while (added.size() > before) added.remove(added.size() - 1);
+        return false;
+    }
+
+    private boolean place(Work work, MethodNode handler, AnnotationNode injector, List<MethodNode> added) {
         List<Spot> spots = new ArrayList<>();
         for (Object text : list(value(injector, "method"))) spots(work, work.known(text.toString()), spots);
+        if (spots.isEmpty()) because("no method " + list(value(injector, "method")));
+        Object captures = value(injector, "locals");
+        if (captures instanceof String[] && ((String[]) captures)[1].startsWith("CAPTURE_FAIL") && host.get(Locals.LOCAL) != null && Locals.callback(Type.getArgumentTypes(handler.desc)) > 0) {
+            MethodNode front = Locals.askOneByOne(handler, work.node.name, (work.node.access & ACC_INTERFACE) != 0, Unique.prefix(modId, work.node.name) + "all$" + handler.name);
+            if (front != null) {
+                added.add(front);
+                handler = front;
+                set(injector, "locals", null);
+            }
+        }
+        List<List<List<Type>>> known = new ArrayList<>();
+        for (Spot spot : spots) known.add(variables(spot.old == null ? null : oldCode(spot.old), injector, work));
         for (java.util.ListIterator<Spot> it = spots.listIterator(); it.hasNext(); ) {
             Spot spot = it.next();
             if (points(work, injector, spot)) continue;
+            because("no place in " + spot.text + " for " + placesOf(injector));
+            if (replaced(work, injector, spot)) continue;
             Spot moved = injector.desc.equals(INJECT) ? moved(work, injector, spot) : null;
             if (moved != null && points(work, injector, moved)) it.set(moved);
             else it.remove();
         }
         if (spots.isEmpty()) return false;
+        for (Spot spot : spots) {
+            List<List<Type>> now = variables(spot.method == null ? null : code(spot.method), injector, null);
+            for (int i = 0; i < now.size(); i++) {
+                List<Type> was = i == 0 && known.size() == 1 && !known.get(0).isEmpty() ? known.get(0).get(0) : null;
+                int arguments = Type.getArgumentTypes(spot.method.desc).length;
+                int wereArguments = spot.expected == null ? arguments : Type.getArgumentTypes(spot.expected).length;
+                String missing = Locals.find(handler, was, wereArguments, now.get(i), arguments, names::desc);
+                if (missing != null) return !because("no variable " + missing + " in " + spot.text);
+            }
+        }
         List<String> texts = new ArrayList<>();
         Spot changed = null;
         for (Spot spot : spots) {
@@ -999,9 +1196,33 @@ final class MixinRewriter {
         }
         if (changed == null) return true;
         for (Spot spot : spots) {
-            if (!spot.sameShape(changed)) return fit(work, handler, injector, null, added);
+            if (!spot.sameShape(changed)) return fit(work, handler, injector, null, added) || !because("the places have different shapes");
         }
-        return fit(work, handler, injector, changed, added);
+        return fit(work, handler, injector, changed, added) || !because("other shape at " + changed.text);
+    }
+
+    /** The variables at each of a handler's places, in new names. Nothing where that cannot be told. */
+    private List<List<Type>> variables(MethodNode code, AnnotationNode injector, Work old) {
+        List<List<Type>> all = new ArrayList<>();
+        List<?> ats = list(value(injector, "at"));
+        if (code == null || ats.size() != 1) return all;
+        for (AbstractInsnNode place : placesIn(code, (AnnotationNode) ats.get(0), old)) {
+            List<Type> types = Places.variables(code, place);
+            if (types == null) return new ArrayList<>();
+            List<Type> now = new ArrayList<>();
+            for (Type type : types) now.add(old == null ? type : Type.getType(names.desc(type.getDescriptor())));
+            all.add(now);
+        }
+        return all;
+    }
+
+    private static String placesOf(AnnotationNode injector) {
+        StringBuilder text = new StringBuilder();
+        for (Object at : list(value(injector, "at"))) {
+            Object target = value((AnnotationNode) at, "target");
+            text.append(text.length() == 0 ? "" : ", ").append(value((AnnotationNode) at, "value")).append(target == null ? "" : " " + target);
+        }
+        return text.toString();
     }
 
     private void spots(Work work, String text, List<Spot> spots) {
@@ -1045,12 +1266,61 @@ final class MixinRewriter {
         if (there == null) return null;
         String expected = desc == null ? null : names.desc(desc);
         if (target == null) return new Spot(Selector.write(null, there.name, selector.amount, selector.desc == null ? null : expected, false), null, expected);
-        MemberInfo found = expected == null ? null : target.methods.get(there.name + expected);
+        MemberInfo found = lambda(target, there.name, expected, new Target(from, selector.name, desc));
+        if (found == null) found = expected == null ? null : target.methods.get(there.name + expected);
         if (found == null) found = target.methods.get(there.name + there.desc);
         if (found == null) found = closest(target.methodsNamed(there.name), expected);
         if (found == null) return null;
-        boolean brief = selector.desc == null && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
-        return new Spot(Selector.write(null, there.name, selector.amount, brief ? null : found.desc, false), found, expected, desc == null ? null : new Target(from, selector.name, desc));
+        boolean brief = selector.desc == null && found.name.equals(there.name) && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
+        return new Spot(Selector.write(null, found.name, selector.amount, brief ? null : found.desc, false), found, expected, desc == null ? null : new Target(from, selector.name, desc));
+    }
+
+    /**
+     * Java numbers the lambdas of a class, and a loader that compiles the game anew gets other numbers. What one does tells which it is.
+     *
+     * @param old the same method in the game the mod was made for
+     */
+    private MemberInfo lambda(ClassInfo target, String name, String desc, Target old) {
+        if (desc == null) return null;
+        boolean named = LAMBDA.matcher(name).matches();
+        MethodNode before = named || !target.methods.containsKey(name + desc) ? oldCode(old) : null;
+        if (!named && (before == null || (before.access & ACC_SYNTHETIC) == 0)) return null;
+        String stem = named ? name.substring(0, name.lastIndexOf('$') + 1) : "lambda$";
+        List<MemberInfo> alike = new ArrayList<>();
+        for (MemberInfo method : target.methods.values()) {
+            if (method.name.startsWith(stem) && LAMBDA.matcher(method.name).matches() && method.desc.equals(desc)) alike.add(method);
+        }
+        if (named && alike.size() == 1) return alike.get(0);
+        if (before == null) return null;
+        List<Places.Step> steps = Places.steps(before, names);
+        MemberInfo best = null;
+        double most = named ? -1 : 0.4; // without a name to go by, it has to look the part
+        for (MemberInfo method : alike) {
+            MethodNode code = code(method);
+            if (code == null) continue;
+            double score = Places.alike(steps, Places.steps(code, null)) + (method.name.equals(name) ? 0.01 : 0);
+            if (score <= most) continue;
+            most = score;
+            best = method;
+        }
+        return best;
+    }
+
+    /** A method of the game the mod was made for, or null. */
+    private MethodNode oldCode(Target method) {
+        if (source == null || method.desc == null) return null;
+        ClassNode node = olds.get(method.owner);
+        if (node == null) {
+            byte[] content = source.asSource().find(method.owner);
+            if (content == null) return null;
+            node = new ClassNode();
+            new ClassReader(content).accept(node, ClassReader.SKIP_FRAMES);
+            olds.put(method.owner, node);
+        }
+        for (MethodNode one : node.methods) {
+            if (one.name.equals(method.name) && one.desc.equals(method.desc)) return one;
+        }
+        return null;
     }
 
     /** The one of several methods that takes everything the old one took and the least besides. Null when that is not clear. */
@@ -1069,6 +1339,132 @@ final class MixinRewriter {
             fewest = have.length;
         }
         return best;
+    }
+
+    /**
+     * Looks for what now stands in the place of a call that is gone from a method. A loader may have put its own there, which often takes
+     * the same things and more. Handlers that only care about the place also accept its neighbours.
+     */
+    private boolean replaced(Work work, AnnotationNode injector, Spot spot) {
+        boolean about = CallHandlers.isAboutCalls(injector);
+        if (!about && !injector.desc.equals(INJECT) && !injector.desc.endsWith("/ModifyVariable;")) return false;
+        List<?> ats = list(value(injector, "at"));
+        if (spot.method == null || spot.old == null || ats.size() != 1 || value(injector, "slice") != null) return false;
+        AnnotationNode at = (AnnotationNode) ats.get(0);
+        String kind = String.valueOf(value(at, "value"));
+        String target = String.valueOf(value(at, "target"));
+        Selector selector = kind.matches("INVOKE|INVOKE_ASSIGN|FIELD") ? Selector.parse(work.known(target)) : null;
+        MethodNode before = selector == null || selector.owner == null || selector.desc == null ? null : oldCode(spot.old);
+        MethodNode now = code(spot.method);
+        if (before == null || now == null || value(at, "by") != null) return false;
+        List<Places.Step> old = Places.steps(before, names);
+        List<Places.Step> steps = Places.steps(now, null);
+        int[] same = Places.align(old, steps);
+        int skip = value(at, "ordinal") instanceof Integer ? Math.max(0, (Integer) value(at, "ordinal")) : 0;
+        boolean after = kind.equals("INVOKE_ASSIGN") || shift(at).equals("AFTER");
+        for (int i = 0; i < same.length; i++) {
+            if (!is(old.get(i).insn, selector) || skip-- > 0) continue;
+            int from = i - 1;
+            while (from >= 0 && same[from] < 0) from--;
+            int to = i + 1;
+            while (to < same.length && same[to] < 0) to++;
+            int first = from < 0 ? 0 : same[from] + 1;
+            int last = to < same.length ? same[to] : steps.size();
+            Places.Step best = null;
+            int most = about ? 9 : 0;
+            for (int j = first; j < last; j++) {
+                int score = likeness(old.get(i).insn, steps.get(j).insn);
+                if (score > most) {
+                    most = score;
+                    best = steps.get(j);
+                }
+            }
+            if (about) {
+                if (best == null || !sameUse(injector, old.get(i).insn, best.insn)) continue;
+            } else if (best == null && last > first && last - first <= FEW) {
+                best = steps.get(after ? last - 1 : first); // nothing alike, but this is what the place holds now
+            } else if (best == null && last == first && to < same.length) {
+                best = steps.get(last); // nothing at all, so what comes next marks the place
+                after = false;
+            } else if (best == null && last == first && first > 0) {
+                best = steps.get(first - 1);
+                after = true;
+            }
+            if (best == null) continue;
+            pointAt(at, best, steps, about && kind.equals("INVOKE_ASSIGN") ? kind : null, after);
+            adapted = true;
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean is(AbstractInsnNode insn, Selector wanted) {
+        if (insn instanceof MethodInsnNode) {
+            MethodInsnNode call = (MethodInsnNode) insn;
+            return !wanted.field && call.name.equals(wanted.name) && call.desc.equals(wanted.desc) && call.owner.equals(wanted.owner);
+        }
+        FieldInsnNode access = (FieldInsnNode) insn;
+        return access.name.equals(wanted.name) && access.desc.equals(wanted.desc) && access.owner.equals(wanted.owner);
+    }
+
+    /** How well one step may stand for another. From 10 on it takes and gives exactly the same. */
+    private int likeness(AbstractInsnNode was, AbstractInsnNode is) {
+        Type[] needs = Places.takes(was);
+        for (int i = 0; i < needs.length; i++) needs[i] = Type.getType(names.desc(needs[i].getDescriptor()));
+        Type wanted = Type.getType(names.desc(Places.gives(was).getDescriptor()));
+        Type[] takes = Places.takes(is);
+        boolean result = Places.gives(is).equals(wanted);
+        boolean sameName = was instanceof MethodInsnNode && is instanceof MethodInsnNode && ((MethodInsnNode) was).name.equals(((MethodInsnNode) is).name);
+        int score = (sameName ? 3 : 0) + (isLoaders(is) ? 1 : 0);
+        if (needs.length > 0 && Arrays.equals(needs, takes)) return score + (result ? 10 : 6);
+        int next = 0;
+        for (Type type : takes) next += next < needs.length && type.equals(needs[next]) ? 1 : 0;
+        return needs.length > 0 && next == needs.length ? score + (result ? 5 : 4) : sameName ? score + 1 : 0;
+    }
+
+    private static boolean isLoaders(AbstractInsnNode insn) {
+        return insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.matches("net/(?:minecraftforge|neoforged)/.*");
+    }
+
+    /** Whether a handler for one call can be one for the other without knowing the difference. Changes arguments it counts where that is needed. */
+    private static boolean sameUse(AnnotationNode injector, AbstractInsnNode was, AbstractInsnNode is) {
+        int moved = Type.getArgumentTypes(((MethodInsnNode) is).desc).length - (was instanceof MethodInsnNode ? Type.getArgumentTypes(((MethodInsnNode) was).desc).length : 0);
+        if (injector.desc.endsWith("/ModifyArg;")) {
+            Object index = value(injector, "index");
+            if (moved != 0 && !(index instanceof Integer && (Integer) index >= 0)) return false;
+            if (moved != 0) set(injector, "index", (Integer) index + moved);
+            return true;
+        }
+        return moved == 0 || !injector.desc.matches(".*/Modify(?:Args|Receiver);");
+    }
+
+    private static String shift(AnnotationNode at) {
+        Object shift = value(at, "shift");
+        return shift instanceof String[] ? ((String[]) shift)[1] : "NONE";
+    }
+
+    /** @param kind what sort of place it is, when that is more than a call or a field */
+    private static void pointAt(AnnotationNode at, Places.Step step, List<Places.Step> all, String kind, boolean after) {
+        String target = target(step.insn);
+        int before = 0;
+        boolean alone = true;
+        boolean passed = false;
+        for (Places.Step other : all) {
+            passed |= other == step;
+            if (other == step || !target(other.insn).equals(target)) continue;
+            alone = false;
+            if (!passed) before++;
+        }
+        set(at, "value", kind != null ? kind : step.insn instanceof FieldInsnNode ? "FIELD" : "INVOKE");
+        set(at, "target", target);
+        set(at, "opcode", step.insn instanceof FieldInsnNode ? (Object) step.insn.getOpcode() : null);
+        set(at, "ordinal", alone ? null : (Object) before);
+        set(at, "shift", after && kind == null ? new String[] {"Lorg/spongepowered/asm/mixin/injection/At$Shift;", "AFTER"} : null);
+    }
+
+    private static String target(AbstractInsnNode insn) {
+        if (insn instanceof MethodInsnNode) return "L" + ((MethodInsnNode) insn).owner + ";" + ((MethodInsnNode) insn).name + ((MethodInsnNode) insn).desc;
+        return "L" + ((FieldInsnNode) insn).owner + ";" + ((FieldInsnNode) insn).name + ":" + ((FieldInsnNode) insn).desc;
     }
 
     /** What a method calls, in order. Entries look like {@code owner.name}, since shapes change more often than names. */
@@ -1094,23 +1490,18 @@ final class MixinRewriter {
         Object written = value(at, "target");
         Selector selector = written == null || !String.valueOf(value(at, "value")).startsWith("INVOKE") ? null : Selector.parse(work.known(written.toString()));
         if (selector == null || selector.owner == null || selector.desc == null || selector.field) return null;
-        byte[] content = source.asSource().find(spot.old.owner);
-        if (content == null) return null;
-        ClassNode before = new ClassNode();
-        new ClassReader(content).accept(before, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        MethodNode before = oldCode(spot.old);
+        if (before == null) return null;
         Target there = names.method(selector.owner, selector.name, selector.desc);
         ClassNode now = targetNode(spot.method.owner.name);
         if (there == null || now == null) return null;
         String wanted = there.owner + "." + there.name;
         Map<String, Integer> near = new HashMap<>(); // the closer, the more it counts, and what comes next a bit more
-        for (MethodNode method : before.methods) {
-            if (!method.name.equals(spot.old.name) || !method.desc.equals(spot.old.desc)) continue;
-            List<String> calls = calls(method, names);
-            int place = calls.indexOf(wanted);
-            if (place < 0) return null;
-            for (int i = Math.max(0, place - NEAR); i < Math.min(calls.size(), place + NEAR + 1); i++) {
-                near.merge(calls.get(i), (NEAR + 1 - Math.abs(i - place)) * 2 + (i > place ? 1 : 0), Math::max);
-            }
+        List<String> around = calls(before, names);
+        int place = around.indexOf(wanted);
+        if (place < 0) return null;
+        for (int i = Math.max(0, place - NEAR); i < Math.min(around.size(), place + NEAR + 1); i++) {
+            near.merge(around.get(i), (NEAR + 1 - Math.abs(i - place)) * 2 + (i > place ? 1 : 0), Math::max);
         }
         near.remove(wanted);
         MethodNode best = null;
@@ -1267,7 +1658,7 @@ final class MixinRewriter {
             byte[] content = host.asSource().find(name);
             if (content == null) return null;
             node = new ClassNode();
-            new ClassReader(content).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            new ClassReader(content).accept(node, ClassReader.SKIP_FRAMES);
             targets.put(name, node);
         }
         return node;
@@ -1291,10 +1682,13 @@ final class MixinRewriter {
             for (int i = 0; i < mapped.length; i++) mapped[i] = Type.getType(names.desc(takes[i].getDescriptor()));
             return calls.fit(work.node, handler, injector, mapped, Type.getReturnType(names.desc(handler.desc)), spot.call, spot.expected, spot.method == null ? null : spot.method.desc, added);
         }
-        int callback = 0;
-        while (callback < takes.length && !takes[callback].getClassName().contains("CallbackInfo")) callback++;
+        int callback = Locals.callback(takes);
         if (callback == 0) return true;
-        if (spot == null || callback != takes.length - 1) return false;
+        if (spot == null || callback == takes.length) return false;
+        for (int i = callback + 1; i < takes.length; i++) {
+            if (Locals.mark(handler, i, null) == null) return false;
+        }
+        int extra = takes.length - callback - 1;
         boolean returns = takes[callback].getClassName().endsWith("Returnable");
         if (returns == spot.method.desc.endsWith("V")) return false;
         Type[] have = Type.getArgumentTypes(spot.method.desc);
@@ -1304,25 +1698,37 @@ final class MixinRewriter {
         for (int i = 0; i < callback; i++) {
             if (from[i] < 0 && !Shapes.isPrimitive(need[i]) && !shapes.canMake(need[i])) return false; // nothing would be there, and the handler does not expect that
         }
-        Type[] all = Arrays.copyOf(have, have.length + 1);
-        all[have.length] = takes[callback];
+        Type[] all = Arrays.copyOf(have, have.length + 1 + extra);
+        int[] where = Arrays.copyOf(from, takes.length);
+        for (int i = callback; i < takes.length; i++) {
+            where[i] = have.length + i - callback;
+            all[where[i]] = Type.getType(names.desc(takes[i].getDescriptor()));
+        }
         boolean isStatic = (handler.access & ACC_STATIC) != 0;
         MethodNode front = new MethodNode(handler.access, handler.name, Type.getMethodDescriptor(Type.VOID_TYPE, all), null, null);
         front.visibleAnnotations = handler.visibleAnnotations;
         front.invisibleAnnotations = handler.invisibleAnnotations;
         handler.visibleAnnotations = null;
         handler.invisibleAnnotations = null;
+        if (extra > 0) {
+            int[] marked = where.clone();
+            Arrays.fill(marked, 0, callback, have.length); // only what comes behind the callback has marks that matter
+            front.visibleParameterAnnotations = moved(handler.visibleParameterAnnotations, marked, -1, all.length);
+            front.invisibleParameterAnnotations = moved(handler.invisibleParameterAnnotations, marked, -1, all.length);
+        }
+        handler.visibleParameterAnnotations = null;
+        handler.invisibleParameterAnnotations = null;
+        handler.visibleAnnotableParameterCount = handler.invisibleAnnotableParameterCount = 0;
         handler.name = Unique.prefix(modId, work.node.name) + handler.name;
         handler.access = handler.access & ~(ACC_PUBLIC | ACC_PROTECTED) | ACC_PRIVATE;
         front.visitCode();
         int first = isStatic ? 0 : 1;
         int[] local = new int[all.length];
         for (int i = 0, at = first; i < all.length; at += all[i++].getSize()) local[i] = at;
-        int[] used = Arrays.copyOf(from, callback + 1);
-        used[callback] = have.length;
+        int[] used = where;
         shapes.around(front, isStatic ? null : work.node.name, work.node.version, all, used, first, Type.VOID_TYPE, () -> {
             if (!isStatic) front.visitVarInsn(ALOAD, 0);
-            for (int i = 0; i < used.length - 1; i++) {
+            for (int i = 0; i < callback; i++) {
                 if (used[i] < 0) {
                     shapes.fill(front, need[i]);
                 } else {
@@ -1330,7 +1736,7 @@ final class MixinRewriter {
                     shapes.convert(front, all[used[i]], need[i]);
                 }
             }
-            front.visitVarInsn(ALOAD, local[have.length]);
+            for (int i = callback; i < used.length; i++) front.visitVarInsn(all[used[i]].getOpcode(ILOAD), local[used[i]]);
             front.visitMethodInsn(isStatic ? INVOKESTATIC : INVOKESPECIAL, work.node.name, handler.name, handler.desc, (work.node.access & ACC_INTERFACE) != 0);
         });
         front.visitInsn(RETURN);

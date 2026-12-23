@@ -124,7 +124,7 @@ final class Translations {
     Outcome bringFabric(boolean api) throws IOException {
         String version = FabricApi.LOADER;
         fabricLoader = new FabricApi(fetcher).loader();
-        fabricJars.add(fabricLoader);
+        include(ModReader.read(fabricLoader), fabricJars); // with what is inside it, which mods rely on as well
         surroundings.append(" fabric ").append(version);
         if (!api) return null;
         try {

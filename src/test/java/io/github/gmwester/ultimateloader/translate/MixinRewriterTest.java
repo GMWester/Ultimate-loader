@@ -148,7 +148,8 @@ class MixinRewriterTest extends MixinBench {
         // The original Mixin before 0.8.6, as in Forge up to 1.20.4.
         newGame = new String[] {oldGame[0], oldGame[1], "package org.spongepowered.asm.mixin; public class MixinEnvironment { }"};
         translate(null, mixins);
-        assertFalse(has(node("mod/mixin/WorldMixin"), "early"));
+        assertNull(annotation(method(node("mod/mixin/WorldMixin"), "early"), "Inject"));
+        assertNotNull(annotation(method(node("mod/mixin/WorldMixin"), "early"), "WrapOperation"));
         assertTrue(has(node("mod/mixin/WorldMixin"), "late"));
         assertFalse(has(node("mod/mixin/ThingMixin"), "made"));
 

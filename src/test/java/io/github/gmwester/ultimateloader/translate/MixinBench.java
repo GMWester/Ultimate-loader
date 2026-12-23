@@ -35,8 +35,10 @@ abstract class MixinBench {
             "package org.spongepowered.asm.mixin; public @interface Overwrite { }",
             "package org.spongepowered.asm.mixin.gen; public @interface Accessor { String value() default \"\"; }",
             "package org.spongepowered.asm.mixin.gen; public @interface Invoker { String value() default \"\"; }",
-            "package org.spongepowered.asm.mixin.injection; public @interface At { String value(); String target() default \"\"; int ordinal() default -1; }",
-            "package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); At[] at(); int require() default -1; boolean cancellable() default false; }",
+            "package org.spongepowered.asm.mixin.injection; public @interface At { String value(); String target() default \"\"; int ordinal() default -1; Shift shift() default Shift.NONE; enum Shift { NONE, BEFORE, AFTER, BY } }",
+            "package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); At[] at(); int require() default -1; boolean cancellable() default false; org.spongepowered.asm.mixin.injection.callback.LocalCapture locals() default org.spongepowered.asm.mixin.injection.callback.LocalCapture.NO_CAPTURE; }",
+            "package org.spongepowered.asm.mixin.injection.callback; public class CallbackInfoReturnable<R> extends CallbackInfo { public R getReturnValue() { return null; } }",
+            "package org.spongepowered.asm.mixin.injection.callback; public enum LocalCapture { NO_CAPTURE, CAPTURE_FAILSOFT, CAPTURE_FAILHARD }",
             "package org.spongepowered.asm.mixin.injection; public @interface Redirect { String[] method(); At at(); int require() default -1; }",
             "package org.spongepowered.asm.mixin.injection; public @interface ModifyArg { String[] method(); At at(); int index() default -1; }",
             "package com.llamalad7.mixinextras.injector; public @interface ModifyExpressionValue { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
@@ -45,7 +47,7 @@ abstract class MixinBench {
             "package com.llamalad7.mixinextras.injector.wrapoperation; public interface Operation<R> { R call(Object... args); }",
             "package com.llamalad7.mixinextras.injector.wrapoperation; public @interface WrapOperation { String[] method(); org.spongepowered.asm.mixin.injection.At[] at(); }",
             "package com.llamalad7.mixinextras.sugar; public @interface Local { int ordinal() default -1; }",
-            "package org.spongepowered.asm.mixin.injection.callback; public class CallbackInfo { public void cancel() {} }",
+            "package org.spongepowered.asm.mixin.injection.callback; public class CallbackInfo { public final String id; public CallbackInfo(String id, boolean cancellable) { this.id = id; } public CallbackInfo() { this(null, false); } public void cancel() {} }",
     };
     static final String IMPORTS = "package mod.mixin; import org.spongepowered.asm.mixin.*; import org.spongepowered.asm.mixin.gen.*;"
             + " import org.spongepowered.asm.mixin.injection.*; import org.spongepowered.asm.mixin.injection.callback.*;"

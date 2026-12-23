@@ -73,7 +73,8 @@ def prepare(target, files, java=None):
     (folder / "mods").mkdir()
     for file in files:
         shutil.copy(file, folder / "mods")
-    side = f"game={target[1]},loader={target[0]},loaderVersion={version},side=server"
+    # Forge's files are filed under both versions, and the loader itself goes by the second.
+    side = f"game={target[1]},loader={target[0]},loaderVersion={version.removeprefix(target[1] + '-')},side=server"
     class_path = command[1] if command[0] == "-cp" else os.pathsep.join(str(j) for j in base.glob("libraries/**/*.jar"))
     done = subprocess.run([f"{games.JAVA[java or max(java_version, 17)]}/bin/java", "-Xmx2G", f"-Dultimateloader.cache={games.WORK / 'loader-cache'}",
                            f"-javaagent:{run.LOADER_JAR}={side}", "-cp", class_path + os.pathsep + str(run.LOADER_JAR),
