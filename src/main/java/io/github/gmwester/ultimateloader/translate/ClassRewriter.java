@@ -948,16 +948,19 @@ public final class ClassRewriter extends Remapper {
             }
         }
 
-        private Call missing(boolean isStatic, String self, String owner, String method, String desc, String newDesc) {
+        /** @param above whether it is the class above that is asked. Without an answer from there the game may still have one. */
+        private Call missing(boolean isStatic, boolean above, String self, String owner, String method, String desc, String newDesc) {
             notes.add(Notes.Kind.CALL, owner + "." + method + desc);
             notes.lost();
             String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
-            String key = "gone " + owner + "." + method + full;
+            String key = (above ? "gone above " : "gone ") + owner + "." + method + full;
             String added = add(key, full, mv -> {
                 mv.visitLdcInsn(modId);
                 mv.visitLdcInsn(owner.replace('/', '.') + "." + method);
                 mv.visitMethodInsn(INVOKESTATIC, helper, "missing", "(Ljava/lang/String;Ljava/lang/String;)V", false);
-                shapes.instead(mv, Type.getReturnType(newDesc));
+                Type result = Type.getReturnType(newDesc);
+                if (above && result.getSort() >= Type.ARRAY) mv.visitInsn(ACONST_NULL);
+                else shapes.instead(mv, result);
             });
             return new Call(INVOKESTATIC, name, added, full, itf, false);
         }
@@ -1038,15 +1041,15 @@ public final class ClassRewriter extends Remapper {
             }
             // A mixin's own type is gone once it is part of the game.
             String self = opcode != INVOKESPECIAL ? there : isMixin() ? OBJECT : name;
-            if (target == null) return missing(isStatic, self, from, method, desc, newDesc);
+            boolean special = opcode == INVOKESPECIAL;
+            if (target == null) return missing(isStatic, special, self, from, method, desc, newDesc);
             if (found == null && !target.desc.equals(newDesc)) found = wide.method(there, target.name, target.desc);
             if (found == null) {
                 if (!wide.isComplete(there)) return new Call(opcode, there, target.name, newDesc, isInterface, false);
                 found = onlyOneNamed(there, target.name, isStatic, newDesc);
             }
-            boolean special = opcode == INVOKESPECIAL;
             if (found == null || isStatic && !found.isStatic() || special && found.isAbstract()) {
-                return missing(isStatic, self, from, method, desc, newDesc);
+                return missing(isStatic, special, self, from, method, desc, newDesc);
             }
             open(found);
             ClassInfo info = wide.get(there);
@@ -1163,7 +1166,7 @@ public final class ClassRewriter extends Remapper {
             if (info == null) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
             MemberInfo found = constructor(info, owner, desc, newDesc);
             if (found == null || info.isInterface() || info.isAbstract()) {
-                Call gone = missing(true, there, owner, "<init>", desc, made);
+                Call gone = missing(true, false, there, owner, "<init>", desc, made);
                 return new Call(INVOKESTATIC, gone.owner, gone.name, gone.desc, gone.itf, true);
             }
             openClass(info);

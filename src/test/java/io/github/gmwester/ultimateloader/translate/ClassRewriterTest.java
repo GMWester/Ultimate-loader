@@ -253,6 +253,17 @@ class ClassRewriterTest {
                 "package mod; @net.neoforged.fml.common.EventBusSubscriber public class Other { @net.neoforged.bus.api.SubscribeEvent public static void b(g.Hurt t) {} }"));
     }
 
+    @Test
+    void whatIsGoneGivesSomethingEmpty() throws Exception {
+        String gone = " public static List<String> list() { return null; } public Set<String> set() { return null; } public static Map<String, String> map() { return null; } public static Optional<String> maybe() { return null; }"
+                + " public static String text() { return null; } public static Integer number() { return null; } public static java.util.stream.Stream<String> stream() { return null; }"
+                + " public static java.util.concurrent.CompletableFuture<String> later() { return null; } public static Game game() { return null; }";
+        oldGame = new String[] {"package g; import java.util.*; public class Game { public static List<String> names; " + gone + " }"};
+        newGame = new String[] {"package g; public class Game { }"};
+        assertEquals("[] [] {} Optional.empty '' 0 0 null null []", play("package mod; import java.util.*; import g.Game; public class Mod { public static Object run() { List<String> own = Game.list(); own.add(\"a\"); own.remove(0);"
+                + " return own + \" \" + new Game().set() + \" \" + Game.map() + \" \" + Game.maybe() + \" '\" + Game.text() + \"' \" + (Game.number() + 0) + \" \" + Game.stream().count() + \" \" + Game.later().join() + \" \" + Game.game() + \" \" + Game.names; } }"));
+    }
+
     /** Forge did not mind any of this. */
     @Test
     void classesThatListenToNothingAreNotRegistered() throws Exception {
@@ -328,7 +339,7 @@ class ClassRewriterTest {
         seen = new String[] {oldGame[0], "package net.neoforged.fml; public class Display { public Display(String s) { } public String text() { return \"t\"; } }",
                 "package other.mod; public class Api { public static int two() { return 2; } }"};
         newGame = oldGame;
-        assertEquals("allnull", play("package mod; public class Mod { public static Object run() { return net.neoforged.fml.Mods.all() + new net.neoforged.fml.Display(\"x\").text(); } }"));
+        assertEquals("all", play("package mod; public class Mod { public static Object run() { return net.neoforged.fml.Mods.all() + new net.neoforged.fml.Display(\"x\").text(); } }"));
         // Other mods are not the loader's business. They may be there or not, and mods look first.
         assertThrows(Exception.class, () -> play("package mod; public class Mod { public static Object run() { return other.mod.Api.two(); } }"));
     }

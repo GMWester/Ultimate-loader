@@ -277,7 +277,7 @@ class RulesTest {
 
     @Test
     void whatIsGoneCanHaveADefault() throws Exception {
-        assertEquals("quietquietnull", play(new String[] {"package g; public class Event { public String s = \"old\"; }", "package g; public class Gone { public static Event E = new Event(); }",
+        assertEquals("quietquiet", play(new String[] {"package g; public class Event { public String s = \"old\"; }", "package g; public class Gone { public static Event E = new Event(); }",
                         "package g; public class Here { public static Event E = new Event(); public static String S = \"s\"; }"},
                 new String[] {"package g; public class Event { public String s; public static Event quiet() { Event e = new Event(); e.s = \"quiet\"; return e; } }", "package g; public class Here { }"},
                 "default Event -> Event.quiet()\n", "public class Mod { public static Object run() { return g.Gone.E.s + g.Here.E.s + g.Here.S; } }"));

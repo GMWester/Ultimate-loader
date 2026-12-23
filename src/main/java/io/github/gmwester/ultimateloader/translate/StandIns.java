@@ -142,7 +142,7 @@ final class StandIns {
         if (!isAbstract) {
             Type result = Type.getReturnType(desc);
             mv.visitCode();
-            Shapes.empty(mv, result);
+            Shapes.nothing(mv, result);
             mv.visitInsn(result.getOpcode(Opcodes.IRETURN));
             mv.visitMaxs(0, 0);
         }

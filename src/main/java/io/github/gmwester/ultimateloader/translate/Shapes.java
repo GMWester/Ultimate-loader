@@ -4,7 +4,9 @@ import io.github.gmwester.ultimateloader.game.ClassInfo;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.MemberInfo;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -259,7 +261,40 @@ final class Shapes {
         }
     }
 
+    /** Java's own types that can be empty, and how an empty one is made. Code asks a list for its size sooner than it asks whether there is one. */
+    private static final Map<String, String> EMPTY = new HashMap<>();
+
+    static {
+        for (String list : new String[] {"java/util/List", "java/util/Collection", "java/lang/Iterable", "java/util/ArrayList"}) EMPTY.put(list, "java/util/ArrayList");
+        EMPTY.put("java/util/Set", "java/util/LinkedHashSet");
+        EMPTY.put("java/util/Map", "java/util/LinkedHashMap");
+        EMPTY.put("java/util/Optional", "java/util/Optional.empty");
+        EMPTY.put("java/util/OptionalInt", "java/util/OptionalInt.empty");
+        EMPTY.put("java/util/OptionalLong", "java/util/OptionalLong.empty");
+        EMPTY.put("java/util/OptionalDouble", "java/util/OptionalDouble.empty");
+        EMPTY.put("java/util/Iterator", "java/util/Collections.emptyIterator");
+        EMPTY.put("java/util/stream/Stream", "java/util/stream/Stream.empty");
+        for (String immutable : new String[] {"List", "Set", "Map"}) EMPTY.put("com/google/common/collect/Immutable" + immutable, "com/google/common/collect/Immutable" + immutable + ".of");
+    }
+
     static void empty(MethodVisitor mv, Type type) {
+        String made = type.getSort() == Type.OBJECT ? EMPTY.get(type.getInternalName()) : null;
+        if (made != null) {
+            int dot = made.indexOf('.');
+            if (dot < 0) {
+                mv.visitTypeInsn(Opcodes.NEW, made);
+                mv.visitInsn(Opcodes.DUP);
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, made, "<init>", "()V", false);
+            } else {
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, made.substring(0, dot), made.substring(dot + 1), "()" + type.getDescriptor(), made.startsWith("java/util/stream/"));
+            }
+            return;
+        }
+        if (type.getSort() == Type.OBJECT && type.getInternalName().equals("java/util/concurrent/CompletableFuture")) {
+            mv.visitInsn(Opcodes.ACONST_NULL);
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, type.getInternalName(), "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", false);
+            return;
+        }
         switch (type.getSort()) {
             case Type.VOID: break;
             case Type.LONG: mv.visitInsn(Opcodes.LCONST_0); break;
@@ -268,6 +303,19 @@ final class Shapes {
             case Type.ARRAY:
             case Type.OBJECT: mv.visitInsn(Opcodes.ACONST_NULL); break;
             default: mv.visitInsn(Opcodes.ICONST_0);
+        }
+    }
+
+    /** What a call gives that does not exist. Unlike the game, which may take a null for a text or a number it can do without, mods use what they get. */
+    static void nothing(MethodVisitor mv, Type type) {
+        Type primitive = type.getSort() == Type.OBJECT ? unboxed(type) : null;
+        if (primitive != null) {
+            empty(mv, primitive);
+            box(mv, primitive);
+        } else if (type.getSort() == Type.OBJECT && type.getInternalName().equals("java/lang/String")) {
+            mv.visitLdcInsn("");
+        } else {
+            empty(mv, type);
         }
     }
 
@@ -282,6 +330,14 @@ final class Shapes {
             case Type.DOUBLE: return "java/lang/Double";
             default: return "java/lang/Integer";
         }
+    }
+
+    /** The plain type behind one like Integer, or null. */
+    private static Type unboxed(Type type) {
+        for (Type plain : new Type[] {Type.INT_TYPE, Type.BOOLEAN_TYPE, Type.LONG_TYPE, Type.FLOAT_TYPE, Type.DOUBLE_TYPE, Type.BYTE_TYPE, Type.SHORT_TYPE, Type.CHAR_TYPE}) {
+            if (wrapper(plain).equals(type.getInternalName())) return plain;
+        }
+        return null;
     }
 
     private static void box(MethodVisitor mv, Type type) {
@@ -428,7 +484,7 @@ final class Shapes {
     /** Leaves something to go on with where a value is gone: what the rules say, or nothing. */
     void instead(MethodVisitor mv, Type type) {
         if (!canMake(type)) {
-            empty(mv, type);
+            nothing(mv, type);
             return;
         }
         write(mv, rules.otherwise(type.getInternalName()), new Type[0], type, use -> { });
