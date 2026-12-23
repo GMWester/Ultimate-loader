@@ -283,7 +283,9 @@ public final class Rules {
     private void override(String gone, String[] now, Side old, Side next, int number) {
         for (Use method : resolve(now[0].trim(), next, number)) {
             Instead instead = new Instead(method);
-            for (String value : now.length < 2 ? new String[0] : now[1].split(",")) instead.with.addAll(usable(resolve(value.trim(), next, number)));
+            for (int i = 1; i < now.length; i++) {
+                for (String value : now[i].split(",(?![^(]*\\))")) instead.with.addAll(usable(resolve(value.trim(), next, number)));
+            }
             for (Use left : resolve(gone, old, number)) successors.computeIfAbsent(left.owner + "." + left.name + left.desc, k -> new ArrayList<>()).add(instead);
         }
     }
@@ -327,12 +329,12 @@ public final class Rules {
         return conversions.get(from + ">" + to);
     }
 
-    /** Whether the host may turn a call down with an exception that should not stop the game. */
     /** Whether a mod's own method, written {@code class.method}, does nothing but refuse versions it does not know. */
     boolean isSkipped(String method) {
         return skipped.contains(method);
     }
 
+    /** Whether the host may turn a call down with an exception that should not stop the game. */
     boolean isGuarded(String owner, String name, String desc) {
         return guarded.contains(owner + "." + name + desc);
     }

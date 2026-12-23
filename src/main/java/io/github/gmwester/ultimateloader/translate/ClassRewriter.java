@@ -207,7 +207,7 @@ public final class ClassRewriter extends Remapper {
             for (String shim : shapes.shims) rules.shims().addNeeded(shim, needed);
             for (String shim : needed) result.put(shapes.place() + shim.substring(Shims.PLACE.length()), rules.shims().write(shim, shapes.place(), open));
         }
-        result.put(helper, helperClass());
+        if (!classes.isEmpty()) result.put(helper, helperClass());
         return new Rewritten(result, open);
     }
 
@@ -587,9 +587,19 @@ public final class ClassRewriter extends Remapper {
             int free = 1;
             for (Type type : takes) free += type.getSize();
             for (Rules.Use value : instead.with) {
-                write(mv, value, new Type[0], shapes.result(value));
-                mv.visitVarInsn(ASTORE, free++);
-                have.add(shapes.result(value));
+                // It may come from what the game hands over.
+                Type made = shapes.result(value);
+                String full = Type.getMethodDescriptor(made, takes);
+                String maker = add("with " + value.owner + "." + value.name + value.desc + full, full, m -> write(m, value, takes, made));
+                int local = 1;
+                for (Type type : takes) {
+                    mv.visitVarInsn(type.getOpcode(ILOAD), local);
+                    local += type.getSize();
+                }
+                mv.visitMethodInsn(INVOKESTATIC, name, maker, full, itf);
+                mv.visitVarInsn(made.getOpcode(ISTORE), free);
+                free += made.getSize();
+                have.add(made);
             }
             Type[] all = have.toArray(new Type[0]);
             shapes.around(mv, name, node.version, all, shapes.match(all, wants), 1, Type.getReturnType(desc), () -> {
@@ -953,6 +963,16 @@ public final class ClassRewriter extends Remapper {
             return false;
         }
 
+        /** What a method of the class above is called now, when the rules know. */
+        private MemberInfo above(String there, String from, String method, String desc) {
+            for (Rules.Use use : rules == null ? Collections.<Rules.Use>emptyList() : rules.method(from, method, desc)) {
+                if (use.kind != Rules.Use.Kind.METHOD || !use.then.isEmpty() || !wide.isKind(there, use.owner)) continue;
+                MemberInfo now = wide.method(there, use.name, use.desc);
+                if (now != null && !now.isStatic() && !now.isAbstract()) return now;
+            }
+            return null;
+        }
+
         /** The mod's own interface that a class of the game gets this method from, or null. */
         private String given(String owner, String member) {
             if (mixedIn.interfaces().isEmpty()) return null;
@@ -1002,6 +1022,13 @@ public final class ClassRewriter extends Remapper {
             if (found == null && !isStatic && before.method(owner, method, desc) == null) {
                 // The old game did not have it either, so another mod adds it.
                 if (wide.method(there, method, newDesc) != null || !wide.isComplete(there)) return onAdded(opcode, there, method, newDesc, isInterface);
+            }
+            if (found == null && opcode == INVOKESPECIAL) {
+                MemberInfo renamed = above(there, from, method, desc);
+                if (renamed != null) {
+                    target = new Target(renamed.owner.name, renamed.name, renamed.desc);
+                    found = renamed;
+                }
             }
             // A mixin's own type is gone once it is part of the game.
             String self = opcode != INVOKESPECIAL ? there : isMixin() ? OBJECT : name;

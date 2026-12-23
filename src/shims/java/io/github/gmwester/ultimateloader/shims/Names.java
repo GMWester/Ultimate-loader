@@ -16,6 +16,11 @@ public final class Names {
         return ResourceLocation.tryParse(namespace + ":" + path);
     }
 
+    /** Mods ask Forge for the real name of something in the game. The loader has put that in already. */
+    public static String same(String name) {
+        return name;
+    }
+
     /** Since 1.21.11. */
     public static boolean isValidIdentifier(String text) {
         return Identifier.tryParse(text) != null;

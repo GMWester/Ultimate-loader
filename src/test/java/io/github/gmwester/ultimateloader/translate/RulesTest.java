@@ -290,4 +290,19 @@ class RulesTest {
         hidden = "g/Self";
         assertEquals("server", play(before, after, "Self.name() -> Names.of(Being)\n", mod));
     }
+
+    @Test
+    void callsToWhatIsAboveFollowTheRulesToo() throws Exception {
+        String[] before = {"package g; public class Graphics { public String log = \"\"; }",
+                "package g; public class Screen { public void render(Graphics g, int x, int y, float part) { g.log += \"buttons\"; } public static void show(Screen s, Graphics g) { s.render(g, 1, 2, 3F); } }"};
+        String[] after = {"package g; public class Extractor { public String log = \"\"; public int mouseX() { return 7; } public int mouseY() { return 8; } }",
+                "package g; public class Time { public static float now() { return 0.5F; } }",
+                "package g; public class Screen { public void extract(Extractor g) { g.log += \"buttons\"; } public static void show(Screen s, Extractor g) { s.extract(g); } }"};
+        String rules = "class Graphics -> Extractor\nScreen.render(Graphics, int, int, float) -> Screen.extract\n"
+                + "override Screen.render(Graphics, int, int, float) <- Screen.extract(Extractor) with Extractor.mouseX() with Extractor.mouseY() with Time.now()\n";
+        String mod = "public class Mod extends g.Screen { public void render(g.Graphics g, int x, int y, float part) { g.log += \"mine \" + x + ' ' + y + ' ' + part + ' '; super.render(g, x, y, part); }"
+                + " public static Object run() { g.Graphics g = new g.Graphics(); show(new Mod(), g); return g.log; } }";
+        assertEquals("mine 7 8 0.5 buttons", play(before, after, rules, mod));
+        assertEquals(0, notes.count(Notes.Kind.CALL), notes.details().toString());
+    }
 }

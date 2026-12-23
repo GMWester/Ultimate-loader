@@ -282,9 +282,52 @@ GuiGraphics.renderComponentHoverEffect -> GuiGraphicsExtractor.componentHoverEff
 Renderable.render(GuiGraphics, int, int, float) -> Renderable.extractRenderState
 Screen.render(GuiGraphics, int, int, float) -> Screen.extractRenderState
 AbstractWidget.render(GuiGraphics, int, int, float) -> AbstractWidget.extractRenderState
-override Renderable.render(GuiGraphics, int, int, float) <- Renderable.extractRenderState
-override Screen.render(GuiGraphics, int, int, float) <- Screen.extractRenderState
-override AbstractWidget.renderWidget(GuiGraphics, int, int, float) <- AbstractWidget.extractWidgetRenderState
+override Renderable.render(GuiGraphics, int, int, float) <- Renderable.extractRenderState(GuiGraphicsExtractor, int, int, float)
+override Screen.render(GuiGraphics, int, int, float) <- Screen.extractRenderState(GuiGraphicsExtractor, int, int, float)
+override AbstractWidget.renderWidget(GuiGraphics, int, int, float) <- AbstractWidget.extractWidgetRenderState(GuiGraphicsExtractor, int, int, float)
+# Since 26.4 the graphics know where the mouse is
+override Renderable.render(GuiGraphics, int, int, float) <- Renderable.extractRenderState(GuiGraphicsExtractor) with GuiGraphicsExtractor.mouseX() with GuiGraphicsExtractor.mouseY() with shims/Ticks.now()
+override Screen.render(GuiGraphics, int, int, float) <- Screen.extractRenderState(GuiGraphicsExtractor) with GuiGraphicsExtractor.mouseX() with GuiGraphicsExtractor.mouseY() with shims/Ticks.now()
+override AbstractWidget.renderWidget(GuiGraphics, int, int, float) <- AbstractWidget.extractWidgetRenderState(GuiGraphicsExtractor) with GuiGraphicsExtractor.mouseX() with GuiGraphicsExtractor.mouseY() with shims/Ticks.now()
+
+# ---------------------------------------------------------------- Shorter names, 1.21.6 to 26.4
+WorldVersion.getName() -> WorldVersion.name()
+WorldVersion.getId() -> WorldVersion.id()
+WorldVersion.getDataVersion() -> WorldVersion.dataVersion()
+WorldVersion.getProtocolVersion() -> WorldVersion.protocolVersion()
+WorldVersion.getBuildTime() -> WorldVersion.buildTime()
+WorldVersion.isStable() -> WorldVersion.stable()
+Mth.clamp(int, int, int) -> shims/Numbers.clamp(int, int, int)
+Mth.clamp(long, long, long) -> shims/Numbers.clamp(long, long, long)
+Mth.clamp(float, float, float) -> shims/Numbers.clamp(float, float, float)
+Mth.clamp(double, double, double) -> shims/Numbers.clamp(double, double, double)
+Screen.hasShiftDown() -> Minecraft.getInstance().hasShiftDown()
+Screen.hasControlDown() -> Minecraft.getInstance().hasControlDown()
+Screen.hasAltDown() -> Minecraft.getInstance().hasAltDown()
+Minecraft.ON_OSX -> InputQuirks.ON_OSX
+MouseHandler.xpos() -> MouseHandler.xpos
+MouseHandler.ypos() -> MouseHandler.ypos
+AbstractWidget.isHoveredOrFocused() -> AbstractWidget.isHovered()
+BlockableEventLoop.tell(Runnable) -> BlockableEventLoop.schedule(Runnable)
+GameRenderer.getMainCamera() -> GameRenderer.mainCamera()
+Camera.getPosition() -> Camera.position()
+Level.getDayTime() -> Level.getOverworldClockTime()
+StringTag.getAsString() -> StringTag.value()
+TagParser.parseTag(String) -> TagParser.parseCompoundFully(String)
+ItemStack.is(Item) -> ItemStack.is(Object)
+ChatFormatting.getColor() -> TextColor.fromLegacyFormat(ChatFormatting).getValue()
+raw com/mojang/authlib/GameProfile.getId()Ljava/util/UUID; -> com/mojang/authlib/GameProfile.id()
+raw com/mojang/authlib/GameProfile.getName()Ljava/lang/String; -> com/mojang/authlib/GameProfile.name()
+raw com/mojang/authlib/GameProfile.getProperties()Lcom/mojang/authlib/properties/PropertyMap; -> com/mojang/authlib/GameProfile.properties()
+# How things blend and what covers what belongs to the pipeline since 1.21.5, and the game sees to it
+RenderSystem.enableBlend() -> nothing
+RenderSystem.disableBlend() -> nothing
+RenderSystem.defaultBlendFunc() -> nothing
+RenderSystem.enableDepthTest() -> nothing
+RenderSystem.disableDepthTest() -> nothing
+RenderSystem.enableCull() -> nothing
+RenderSystem.disableCull() -> nothing
+RenderSystem.depthMask(boolean) -> nothing
 
 # ---------------------------------------------------------------- Fabric API: channels until 1.20.4
 class ServerPlayNetworking$PlayChannelHandler -> shims/ServerHandler
@@ -627,6 +670,7 @@ net/minecraftforge/fml/ModLoadingStage.ENQUEUE_IMC -> shims/LoadingStage.any()
 net/minecraftforge/fml/ModLoadingStage.PROCESS_IMC -> shims/LoadingStage.any()
 net/minecraftforge/fml/ModLoadingStage.COMPLETE -> shims/LoadingStage.any()
 skip dev/nyon/klf/MinecraftVersionCompatibility.findIncompatibility
+ObfuscationReflectionHelper.remapName -> shims/Names.same(String)
 guard net/neoforged/bus/api/IEventBus.register(Object)
 guard net/neoforged/bus/api/IEventBus.addListener
 guard net/minecraftforge/eventbus/api/IEventBus.register(Object)
