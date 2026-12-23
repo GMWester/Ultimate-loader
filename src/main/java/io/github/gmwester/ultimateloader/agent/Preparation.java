@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 
 /** Everything that happens between the player pressing play and the game starting. */
 public final class Preparation {
@@ -81,27 +82,25 @@ public final class Preparation {
         Path folder = ModsFolder.empty(root);
         Report report = new Report(Main.version(), host);
         List<Decision> decisions = Planner.plan(host, read(source));
-        List<ModFile> asIs = new ArrayList<>();
-        for (Decision decision : decisions) {
-            if (decision.route() == Route.NATIVE) asIs.add(decision.file());
-        }
-        boolean api = needsFabricApi(decisions);
-        Path helper = api && host.loader.isFabricLike() ? fabricApi(host, report) : null;
-        if (helper != null) {
-            asIs.add(ModReader.read(helper));
-            ModsFolder.place(helper, folder.resolve(helper.getFileName().toString()));
-        }
-        Translations translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
+        Path helper = null;
+        Translations translations;
+        do {
+            if (helper == null && host.loader.isFabricLike() && needsFabricApi(decisions)) {
+                helper = fabricApi(host, report);
+                if (helper != null) ModsFolder.place(helper, folder.resolve(helper.getFileName().toString()));
+            }
+            List<ModFile> asIs = asIs(decisions);
+            if (helper != null) asIs.add(ModReader.read(helper));
+            translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
+        } while (lookAgain(decisions, translations::realVersion));
         List<Path> fabric = new ArrayList<>();
-        if (host.loader.isForgeLike() && hasFabricMods(decisions)) bringFabric(translations, api, report, fabric, folder);
+        if (host.loader.isForgeLike() && hasFabricMods(decisions)) bringFabric(translations, needsFabricApi(decisions), report, fabric, folder);
         List<Decision> foreign = new ArrayList<>();
         for (int i = 0; i < decisions.size(); i++) {
             Decision decision = decisions.get(i);
             if (decision.route() == Route.TRANSLATE && isFabricApi(decision.mod()) && (helper != null || broughtApi)) {
                 decisions.set(i, decision = decision.skippedBecause("The Fabric API for this game and loader is used instead."));
             }
-            McVersion real = decision.route() == Route.SKIP ? null : translations.realVersion(decision);
-            if (real != null) decisions.set(i, decision = new Decision(decision.file(), decision.mod(), real, Route.TRANSLATE, ""));
             if (decision.route() == Route.TRANSLATE) foreign.add(decision);
         }
         Map<Decision, Translations.Outcome> outcomes = foreign.isEmpty() ? Collections.<Decision, Translations.Outcome>emptyMap() : translate(translations, foreign);
@@ -125,6 +124,33 @@ public final class Preparation {
         system.setProperty("loader.modsDir", folder.toString());
         system.setProperty(FolderRedirect.MODS, folder.toString());
         system.setProperty(FolderRedirect.ROOT, folder.getParent().toString());
+    }
+
+    /** The files the loader gets unchanged. */
+    static List<ModFile> asIs(List<Decision> decisions) {
+        List<ModFile> files = new ArrayList<>();
+        for (Decision decision : decisions) {
+            if (decision.route() == Route.NATIVE) files.add(decision.file());
+        }
+        return files;
+    }
+
+    /**
+     * Corrects a plan that was made from what the mods say about themselves.
+     *
+     * @param check tells which version a mod was really made for, or null when the plan is right
+     * @return whether fewer mods stay as they are now, which others may have relied on
+     */
+    static boolean lookAgain(List<Decision> decisions, Function<Decision, McVersion> check) {
+        boolean fewer = false;
+        for (int i = 0; i < decisions.size(); i++) {
+            Decision decision = decisions.get(i);
+            McVersion real = decision.route() == Route.SKIP ? null : check.apply(decision);
+            if (real == null) continue;
+            fewer |= decision.route() == Route.NATIVE;
+            decisions.set(i, new Decision(decision.file(), decision.mod(), real, Route.TRANSLATE, ""));
+        }
+        return fewer;
     }
 
     /** Parts of the game that translated mods need opened. */

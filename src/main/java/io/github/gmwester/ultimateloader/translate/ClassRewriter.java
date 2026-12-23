@@ -76,7 +76,7 @@ public final class ClassRewriter extends Remapper {
     public ClassRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
         super(ASM9);
         this.modId = modId;
-        this.home = "ultimateloader/gone/" + modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/";
+        this.home = home(modId);
         this.helper = home + "Gone";
         this.names = names;
         this.source = source;
@@ -85,6 +85,11 @@ public final class ClassRewriter extends Remapper {
         this.standIns = new StandIns(home, this);
         this.wide = new GameIndex(new OwnClasses(), host.asSource());
         this.shapes = new Shapes(wide, helper);
+    }
+
+    /** Where a mod gets the classes this loader adds to it. */
+    static String home(String modId) {
+        return "ultimateloader/gone/" + modId.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/";
     }
 
     /** The mod's classes and the stand-ins, as they will look in the new game. */
@@ -464,7 +469,7 @@ public final class ClassRewriter extends Remapper {
             MethodVisitor mv = cv.visitMethod(ACC_PUBLIC | ACC_SYNTHETIC, method, newDesc, null, null);
             mv.visitCode();
             Type[] takes = arguments(newDesc);
-            around(mv, takes, arguments(desc), 1, Type.getReturnType(desc), () -> {
+            shapes.around(mv, name, node.version, takes, shapes.match(takes, arguments(desc)), 1, Type.getReturnType(desc), () -> {
                 mv.visitVarInsn(ALOAD, 0);
                 shapes.push(mv, takes, 1, arguments(desc));
                 mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
@@ -474,54 +479,6 @@ public final class ClassRewriter extends Remapper {
             mv.visitMaxs(0, 0);
             mv.visitEnd();
             notes.add(Notes.Kind.FITTED, name + "." + method + desc);
-        }
-
-        /**
-         * Calls the mod with less than the game gave, and keeps the rest at hand: what the mod calls in turn may want it.
-         *
-         * @param given sits in local variables from {@code first} on
-         */
-        private void around(MethodVisitor mv, Type[] given, Type[] passed, int first, Type leaves, Runnable call) {
-            int[] used = shapes.match(given, passed);
-            boolean more = false;
-            for (int i = 0; i < given.length; i++) {
-                boolean kept = given[i].getSort() == Type.OBJECT;
-                for (int from : used) kept &= from != i;
-                more |= kept;
-            }
-            if (!more) {
-                call.run();
-                return;
-            }
-            Label start = new Label();
-            Label end = new Label();
-            Label after = new Label();
-            mv.visitIntInsn(SIPUSH, given.length);
-            mv.visitTypeInsn(ANEWARRAY, OBJECT);
-            for (int i = 0, local = first; i < given.length; local += given[i++].getSize()) {
-                if (given[i].getSort() != Type.OBJECT) continue;
-                mv.visitInsn(DUP);
-                mv.visitIntInsn(SIPUSH, i);
-                mv.visitVarInsn(ALOAD, local);
-                mv.visitInsn(AASTORE);
-            }
-            mv.visitMethodInsn(INVOKESTATIC, helper, "enter", "([Ljava/lang/Object;)V", false);
-            mv.visitTryCatchBlock(start, end, end, null);
-            mv.visitLabel(start);
-            call.run();
-            mv.visitMethodInsn(INVOKESTATIC, helper, "leave", "()V", false);
-            mv.visitJumpInsn(GOTO, after);
-            mv.visitLabel(end);
-            List<Object> locals = new ArrayList<>();
-            locals.add(name);
-            for (Type type : given) locals.add(frameType(type));
-            boolean frames = (node.version & 0xFFFF) >= V1_6;
-            if (frames) mv.visitFrame(F_FULL, locals.size(), locals.toArray(), 1, new Object[] {"java/lang/Throwable"});
-            mv.visitMethodInsn(INVOKESTATIC, helper, "leave", "()V", false);
-            mv.visitInsn(ATHROW);
-            mv.visitLabel(after);
-            Object[] left = leaves.getSort() == Type.VOID ? new Object[0] : new Object[] {frameType(leaves)};
-            if (frames) mv.visitFrame(F_FULL, locals.size(), locals.toArray(), left.length, left);
         }
 
         /** The game calls another method now. It gets one that asks what the mod wrote, and the parent class when that has no answer. */
@@ -541,7 +498,7 @@ public final class ClassRewriter extends Remapper {
                 have.add(shapes.result(value));
             }
             Type[] all = have.toArray(new Type[0]);
-            around(mv, all, wants, 1, Type.getReturnType(desc), () -> {
+            shapes.around(mv, name, node.version, all, shapes.match(all, wants), 1, Type.getReturnType(desc), () -> {
                 mv.visitVarInsn(ALOAD, 0);
                 shapes.push(mv, all, 1, wants);
                 mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
@@ -563,7 +520,7 @@ public final class ClassRewriter extends Remapper {
                 mv.visitLabel(answered);
                 List<Object> locals = new ArrayList<>();
                 locals.add(name);
-                for (Type type : have) locals.add(frameType(type));
+                for (Type type : have) locals.add(Shapes.frameType(type));
                 mv.visitFrame(F_FULL, locals.size(), locals.toArray(), 1, new Object[] {result.getInternalName()});
             }
             mv.visitInsn(result.getOpcode(IRETURN));
@@ -1172,16 +1129,6 @@ public final class ClassRewriter extends Remapper {
     }
 
     /** Writes code so that a failure in it is noted and followed by something else. Both parts have to return. */
-    private static Object frameType(Type type) {
-        switch (type.getSort()) {
-            case Type.LONG: return LONG;
-            case Type.DOUBLE: return DOUBLE;
-            case Type.FLOAT: return FLOAT;
-            case Type.ARRAY:
-            case Type.OBJECT: return type.getInternalName();
-            default: return INTEGER;
-        }
-    }
 
     private void safely(MethodVisitor mv, int version, String self, Type[] locals, String what, Runnable attempt, Runnable otherwise) {
         Label start = new Label();
@@ -1193,7 +1140,7 @@ public final class ClassRewriter extends Remapper {
         if ((version & 0xFFFF) >= V1_6) {
             List<Object> types = new ArrayList<>();
             if (self != null) types.add(self);
-            for (Type type : locals) types.add(frameType(type));
+            for (Type type : locals) types.add(Shapes.frameType(type));
             mv.visitFrame(F_FULL, types.size(), types.toArray(), 1, new Object[] {"java/lang/Throwable"});
         }
         mv.visitLdcInsn(modId);

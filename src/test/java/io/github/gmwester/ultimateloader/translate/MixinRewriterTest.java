@@ -26,119 +26,7 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-class MixinRewriterTest {
-    private static final String[] ANNOTATIONS = {
-            "package org.spongepowered.asm.mixin; public @interface Mixin { Class<?>[] value() default {}; String[] targets() default {}; }",
-            "package org.spongepowered.asm.mixin; public @interface Shadow { String prefix() default \"shadow$\"; }",
-            "package org.spongepowered.asm.mixin; public @interface Final { }",
-            "package org.spongepowered.asm.mixin; public @interface Overwrite { }",
-            "package org.spongepowered.asm.mixin.gen; public @interface Accessor { String value() default \"\"; }",
-            "package org.spongepowered.asm.mixin.gen; public @interface Invoker { String value() default \"\"; }",
-            "package org.spongepowered.asm.mixin.injection; public @interface At { String value(); String target() default \"\"; }",
-            "package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); At[] at(); int require() default -1; boolean cancellable() default false; }",
-            "package org.spongepowered.asm.mixin.injection; public @interface Redirect { String[] method(); At at(); int require() default -1; }",
-            "package org.spongepowered.asm.mixin.injection.callback; public class CallbackInfo { public void cancel() {} }",
-    };
-    private static final String IMPORTS = "package mod.mixin; import org.spongepowered.asm.mixin.*; import org.spongepowered.asm.mixin.gen.*;"
-            + " import org.spongepowered.asm.mixin.injection.*; import org.spongepowered.asm.mixin.injection.callback.*; ";
-
-    private String[] oldGame;
-    private String[] newGame;
-    private Notes notes;
-    private Map<String, Object> config;
-    private Map<String, byte[]> classes;
-    private Set<String> open;
-    private final Set<String> fixed = new java.util.TreeSet<>();
-
-    @BeforeEach
-    void game() {
-        oldGame = new String[] {
-                "package g; public class World { protected int time; private String name; public void tick(int n) { save(); } public void save() {} public void rain() {} private int light(int x) { return x; } }",
-                "package g; public class Gone { public void tick() {} }"};
-        newGame = new String[] {
-                "package g.level; public class World { protected int time; private String name; public void tick(Object by, int n) { save(true); } public void save(boolean all) {} private int light(int x) { return x; } }"};
-    }
-
-    private static ClassSource source(Map<String, byte[]> classes) {
-        return new ClassSource() {
-            @Override
-            public byte[] find(String name) {
-                return classes.get(name);
-            }
-
-            @Override
-            public Set<String> names() {
-                return classes.keySet();
-            }
-        };
-    }
-
-    private void translate(String refmap, String... mixins) {
-        Map<String, byte[]> library = Sources.compile(ANNOTATIONS);
-        Map<String, byte[]> before = Sources.compile(oldGame);
-        Map<String, byte[]> after = new TreeMap<>(Sources.compile(newGame));
-        after.putAll(library);
-        Map<String, byte[]> all = new TreeMap<>(before);
-        all.putAll(library);
-        Map<String, byte[]> mod = Sources.compile(all, mixins);
-        GameIndex from = new GameIndex(source(all));
-        GameIndex host = new GameIndex(source(after));
-        host.fix(fixed);
-        all.putAll(library);
-        NameMap names = new AcrossNames(before.keySet(), from, after.keySet(), host);
-        notes = new Notes();
-        Map<String, byte[]> resources = new TreeMap<>();
-        List<String> list = mod.keySet().stream().filter(n -> n.startsWith("mod/mixin/")).map(n -> n.substring(10)).collect(Collectors.toList());
-        StringBuilder json = new StringBuilder("{\"required\":true,\"package\":\"mod.mixin\",\"refmap\":\"r.json\",\"injectors\":{\"defaultRequire\":1},\"mixins\":[");
-        for (String name : list) json.append(json.charAt(json.length() - 1) == '[' ? "" : ",").append('"').append(name).append('"');
-        resources.put("mod.mixins.json", json.append("]}").toString().getBytes(StandardCharsets.UTF_8));
-        if (refmap != null) resources.put("r.json", refmap.getBytes(StandardCharsets.UTF_8));
-        MixinRewriter rewriter = new MixinRewriter("mod", names, from, host, notes);
-        MixinRewriter.Result prepared = rewriter.rewrite(java.util.Collections.singletonList("mod.mixins.json"), mod, resources);
-        Rewritten rewritten = new ClassRewriter("mod", names, from, host, notes).rename(prepared.renamed).rewrite(prepared.classes);
-        classes = rewritten.classes;
-        open = rewritten.open;
-        config = Json.parseObject(new String(prepared.resources.get("mod.mixins.json"), StandardCharsets.UTF_8));
-    }
-
-    private ClassNode node(String name) {
-        ClassNode node = new ClassNode();
-        assertNotNull(classes.get(name), name + " is not in " + classes.keySet());
-        new ClassReader(classes.get(name)).accept(node, 0);
-        return node;
-    }
-
-    private static MethodNode method(ClassNode node, String name) {
-        return node.methods.stream().filter(m -> m.name.equals(name)).findFirst().orElseThrow(() -> new AssertionError(name + " is gone"));
-    }
-
-    private static boolean has(ClassNode node, String name) {
-        return node.methods.stream().anyMatch(m -> m.name.equals(name));
-    }
-
-    private static Object value(AnnotationNode annotation, String key) {
-        for (int i = 0; annotation.values != null && i < annotation.values.size(); i += 2) {
-            if (annotation.values.get(i).equals(key)) return annotation.values.get(i + 1);
-        }
-        return null;
-    }
-
-    private static AnnotationNode annotation(MethodNode method, String simpleName) {
-        List<AnnotationNode> all = new ArrayList<>();
-        if (method.visibleAnnotations != null) all.addAll(method.visibleAnnotations);
-        if (method.invisibleAnnotations != null) all.addAll(method.invisibleAnnotations);
-        return all.stream().filter(a -> a.desc.endsWith("/" + simpleName + ";")).findFirst().orElse(null);
-    }
-
-    private static String calls(MethodNode method) {
-        StringBuilder text = new StringBuilder();
-        for (AbstractInsnNode insn : method.instructions) {
-            if (insn instanceof MethodInsnNode) text.append(((MethodInsnNode) insn).owner).append('.').append(((MethodInsnNode) insn).name).append(((MethodInsnNode) insn).desc).append(' ');
-            if (insn instanceof FieldInsnNode) text.append(((FieldInsnNode) insn).owner).append('.').append(((FieldInsnNode) insn).name).append(' ');
-        }
-        return text.toString();
-    }
-
+class MixinRewriterTest extends MixinBench {
     @Test
     void targetsAreRenamedAndTheRefmapIsNoLongerNeeded() {
         translate("{\"mappings\":{\"mod/mixin/A\":{\"lightish\":\"Lg/World;light(I)I\"}}}",
@@ -183,13 +71,6 @@ class MixinRewriterTest {
         assertEquals("Lg/level/World;save(Z)V", value((AnnotationNode) ((List<?>) value(inject, "at")).get(0), "target"));
         String inner = a.methods.stream().filter(m -> m.name.matches("ultimateloader\\$\\w+\\$onTick")).findFirst().get().desc;
         assertEquals("(ILorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V", inner);
-    }
-
-    @Test
-    void aRedirectWhoseCallChangedShapeIsSwitchedOff() {
-        translate(null, IMPORTS + "@Mixin(g.World.class) public class A { @Redirect(method = \"tick\", at = @At(value = \"INVOKE\", target = \"Lg/World;save()V\")) private void noSave(g.World w) {} }");
-        assertFalse(has(node("mod/mixin/A"), "noSave"));
-        assertEquals(1, notes.count(Notes.Kind.MIXIN));
     }
 
     @Test

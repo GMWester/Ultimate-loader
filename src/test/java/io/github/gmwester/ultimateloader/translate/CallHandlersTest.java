@@ -1,0 +1,122 @@
+package io.github.gmwester.ultimateloader.translate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.github.gmwester.ultimateloader.Sources;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.MethodNode;
+
+/** A call in the game took (float, long, boolean) and takes (Ticks, boolean) now, and the method around it takes one thing more. */
+class CallHandlersTest extends MixinBench {
+    private static final String DRAW = "at = @At(value = \"INVOKE\", target = \"Lg/Painter;draw(FJZ)I\")";
+
+    @BeforeEach
+    void painter() {
+        oldGame = new String[] {"package g; public class Painter { public int draw(float part, long time, boolean all) { return 1; } }",
+                "package g; public class Client { Painter painter; int seen; public void run(String why) { seen = painter.draw(0, 0, true); } }"};
+        newGame = new String[] {"package g; public class Ticks { public float part; }",
+                "package g; public class Painter { public static Ticks last; public int draw(Ticks ticks, boolean all) { last = ticks; return all ? 2 : 1; } }",
+                "package g; public class Client { Painter painter; int seen; public void run(Ticks ticks, String why) { seen = painter.draw(ticks, true); } }"};
+    }
+
+    private MethodNode front(String name) {
+        return method(node("mod/mixin/A"), name);
+    }
+
+    /** Calls what the mod's handler has become, the way the game would. */
+    private Object run(String name, Object... arguments) throws Exception {
+        Map<String, byte[]> all = new TreeMap<>(Sources.compile(ANNOTATIONS));
+        all.putAll(Sources.compile(newGame));
+        all.putAll(classes);
+        ClassLoader loader = Sources.loader(all);
+        Object self = loader.loadClass("mod.mixin.A").getDeclaredConstructor().newInstance();
+        for (Method method : self.getClass().getDeclaredMethods()) {
+            if (!method.getName().equals(name)) continue;
+            method.setAccessible(true);
+            Object[] given = new Object[arguments.length];
+            for (int i = 0; i < given.length; i++) given[i] = arguments[i] instanceof Class ? make(loader, method.getParameterTypes()[i]) : arguments[i];
+            try {
+                return method.invoke(self, given);
+            } catch (InvocationTargetException e) {
+                throw new AssertionError(e.getCause());
+            }
+        }
+        throw new AssertionError(name + " is gone");
+    }
+
+    private final List<Object> original = new ArrayList<>();
+
+    private Object make(ClassLoader loader, Class<?> type) throws Exception {
+        if (!type.isInterface()) return type.getDeclaredConstructor().newInstance();
+        return Proxy.newProxyInstance(loader, new Class<?>[] {type}, (proxy, method, arguments) -> {
+            original.addAll(Arrays.asList((Object[]) arguments[0]));
+            return 40;
+        });
+    }
+
+    @Test
+    void anArgumentIsFoundWhereItIsNow() throws Exception {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @ModifyArg(method = \"run\", index = 2, " + DRAW + ") public boolean less(boolean all) { return !all; } }");
+        AnnotationNode mark = annotation(front("less"), "ModifyArg");
+        assertEquals("(Z)Z", front("less").desc);
+        assertEquals(1, value(mark, "index"));
+        assertEquals("Lg/Painter;draw(Lg/Ticks;Z)I", value((AnnotationNode) value(mark, "at"), "target"));
+        assertEquals(false, run("less", true));
+        assertEquals(0, notes.count(Notes.Kind.MIXIN));
+    }
+
+    @Test
+    void aHandlerThatTakesAllArgumentsGetsThoseThatAreLeft() throws Exception {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @ModifyArg(method = \"run\", index = 2, " + DRAW + ") public boolean less(float part, long time, boolean all) { return !all && part == 0; } }");
+        assertEquals("(Lg/Ticks;Z)Z", front("less").desc);
+        assertEquals(true, run("less", Object.class, false));
+    }
+
+    @Test
+    void anArgumentThatIsGoneCannotBeChanged() {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @ModifyArg(method = \"run\", index = 1, " + DRAW + ") public long later(long time) { return time + 1; } }");
+        assertFalse(has(node("mod/mixin/A"), "later"));
+        assertEquals(1, notes.count(Notes.Kind.MIXIN));
+    }
+
+    @Test
+    void aRedirectTakesWhatTheCallTakesNowAndPassesOnTheRest() throws Exception {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @Redirect(method = \"run\", " + DRAW + ") public int mine(g.Painter p, float part, long time, boolean all, String why) { return p.draw(part, time, all) + why.length(); } }");
+        assertEquals("(Lg/Painter;Lg/Ticks;ZLg/Ticks;Ljava/lang/String;)I", front("mine").desc);
+        // The mod knows nothing about Ticks, and the game still gets the one it handed over.
+        assertEquals(5, run("mine", Object.class, Object.class, true, Object.class, "why"));
+    }
+
+    @Test
+    void aWrappedCallIsMadeWithTheNewArguments() throws Exception {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @WrapOperation(method = \"run\", " + DRAW + ") public int more(g.Painter p, float part, long time, boolean all, Operation<Integer> original, @Local String why)"
+                + " { return original.call(p, part, time, !all) + why.length(); } }");
+        MethodNode front = front("more");
+        assertEquals("(Lg/Painter;Lg/Ticks;ZLcom/llamalad7/mixinextras/injector/wrapoperation/Operation;Ljava/lang/String;)I", front.desc);
+        assertEquals("Lcom/llamalad7/mixinextras/sugar/Local;", (front.invisibleParameterAnnotations == null ? front.visibleParameterAnnotations : front.invisibleParameterAnnotations)[4].get(0).desc);
+        assertEquals(43, run("more", Object.class, Object.class, true, Object.class, "why"));
+        assertEquals(3, original.size());
+        assertEquals("g.Ticks", original.get(1).getClass().getName());
+        assertEquals(false, original.get(2));
+    }
+
+    @Test
+    void aResultIsStillChanged() throws Exception {
+        translate(null, IMPORTS + "@Mixin(g.Client.class) public class A { @ModifyExpressionValue(method = \"run\", " + DRAW + ") public int twice(int result, String why) { return result * 2 + why.length(); }"
+                + " @WrapWithCondition(method = \"run\", " + DRAW + ") public boolean may(g.Painter p, float part, long time, boolean all) { return all; } }");
+        assertEquals("(ILg/Ticks;Ljava/lang/String;)I", front("twice").desc);
+        assertEquals(11, run("twice", 4, Object.class, "why"));
+        assertEquals("(Lg/Painter;Lg/Ticks;Z)Z", front("may").desc);
+        assertEquals(true, run("may", Object.class, Object.class, true));
+    }
+}

@@ -70,6 +70,20 @@ public final class Gone {
         return null;
     }
 
+    /**
+     * The arguments of a call the game makes, with those the mod changed in their places.
+     *
+     * @param places for each of the mod's arguments, its place among the new ones, or a zero when it has none
+     */
+    public static Object[] placed(Object[] now, Object[] mods, String places) {
+        Object[] all = now.clone();
+        for (int i = 0; i < mods.length && i < places.length(); i++) {
+            int place = places.charAt(i) - '0' - 1;
+            if (place >= 0) all[place] = mods[i];
+        }
+        return all;
+    }
+
     public static Object or(Object first, Object second) {
         return first != null ? first : second;
     }

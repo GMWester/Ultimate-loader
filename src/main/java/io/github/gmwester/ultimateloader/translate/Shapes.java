@@ -3,6 +3,9 @@ package io.github.gmwester.ultimateloader.translate;
 import io.github.gmwester.ultimateloader.game.ClassInfo;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.MemberInfo;
+import java.util.ArrayList;
+import java.util.List;
+import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -272,9 +275,13 @@ final class Shapes {
 
     /** Puts a static method's own arguments into an array and leaves that on the stack. */
     static void pack(MethodVisitor mv, Type[] arguments) {
+        pack(mv, arguments, 0);
+    }
+
+    /** Puts what sits in local variables from {@code local} on into an array and leaves that on the stack. */
+    static void pack(MethodVisitor mv, Type[] arguments, int local) {
         mv.visitIntInsn(Opcodes.SIPUSH, arguments.length);
         mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
-        int local = 0;
         for (int i = 0; i < arguments.length; i++) {
             mv.visitInsn(Opcodes.DUP);
             mv.visitIntInsn(Opcodes.SIPUSH, i);
@@ -302,6 +309,79 @@ final class Shapes {
                 convert(mv, have[from[n]], need[n]);
             }
         }
+    }
+
+    /**
+     * Calls the mod with less than the game gave, and keeps the rest at hand: what the mod calls in turn may want it.
+     *
+     * @param self the class of a method that is not static, or null
+     * @param given sits in local variables from {@code first} on
+     * @param used which of those the mod gets
+     * @param leaves what the call leaves on the stack
+     */
+    void around(MethodVisitor mv, String self, int version, Type[] given, int[] used, int first, Type leaves, Runnable call) {
+        boolean more = false;
+        for (int i = 0; i < given.length; i++) {
+            boolean kept = given[i].getSort() == Type.OBJECT;
+            for (int from : used) kept &= from != i;
+            more |= kept;
+        }
+        if (!more) {
+            call.run();
+            return;
+        }
+        Label start = new Label();
+        Label end = new Label();
+        Label after = new Label();
+        mv.visitIntInsn(Opcodes.SIPUSH, given.length);
+        mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        for (int i = 0, local = first; i < given.length; local += given[i++].getSize()) {
+            if (given[i].getSort() != Type.OBJECT) continue;
+            mv.visitInsn(Opcodes.DUP);
+            mv.visitIntInsn(Opcodes.SIPUSH, i);
+            mv.visitVarInsn(Opcodes.ALOAD, local);
+            mv.visitInsn(Opcodes.AASTORE);
+        }
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "enter", "([Ljava/lang/Object;)V", false);
+        mv.visitTryCatchBlock(start, end, end, null);
+        mv.visitLabel(start);
+        call.run();
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "leave", "()V", false);
+        mv.visitJumpInsn(Opcodes.GOTO, after);
+        mv.visitLabel(end);
+        List<Object> locals = new ArrayList<>();
+        if (self != null) locals.add(self);
+        for (Type type : given) locals.add(frameType(type));
+        boolean frames = (version & 0xFFFF) >= Opcodes.V1_6;
+        if (frames) mv.visitFrame(Opcodes.F_FULL, locals.size(), locals.toArray(), 1, new Object[] {"java/lang/Throwable"});
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "leave", "()V", false);
+        mv.visitInsn(Opcodes.ATHROW);
+        mv.visitLabel(after);
+        Object[] left = leaves.getSort() == Type.VOID ? new Object[0] : new Object[] {frameType(leaves)};
+        if (frames) mv.visitFrame(Opcodes.F_FULL, locals.size(), locals.toArray(), left.length, left);
+    }
+
+    /** What a value is called where Java notes down the types of variables. */
+    static Object frameType(Type type) {
+        switch (type.getSort()) {
+            case Type.LONG: return Opcodes.LONG;
+            case Type.DOUBLE: return Opcodes.DOUBLE;
+            case Type.FLOAT: return Opcodes.FLOAT;
+            case Type.ARRAY:
+            case Type.OBJECT: return type.getInternalName();
+            default: return Opcodes.INTEGER;
+        }
+    }
+
+    /** Whether one type can always be used as the other. */
+    boolean isKind(Type one, Type other) {
+        return one.equals(other) || one.getSort() == Type.OBJECT && other.getSort() == Type.OBJECT
+                && (other.getInternalName().equals("java/lang/Object") || index.isKind(one.getInternalName(), other.getInternalName()));
+    }
+
+    /** What the helper is called inside the mod. */
+    String helper() {
+        return helper;
     }
 
     /** Something the mod does not give because it did not exist back then. */

@@ -117,6 +117,18 @@ public final class Sources {
         }
     }
 
+    /** Loads classes from an earlier call. */
+    public static ClassLoader loader(Map<String, byte[]> classes) {
+        return new ClassLoader(Sources.class.getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] content = classes.get(name.replace('.', '/'));
+                if (content == null) throw new ClassNotFoundException(name);
+                return defineClass(name, content, 0, content.length);
+            }
+        };
+    }
+
     /** The entries for {@link Jars}, one per class. */
     public static Object[] entries(Map<String, byte[]> classes, Object... more) {
         List<Object> entries = new ArrayList<>(Arrays.asList(more));

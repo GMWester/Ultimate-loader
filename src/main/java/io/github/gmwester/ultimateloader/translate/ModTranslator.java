@@ -85,7 +85,7 @@ public final class ModTranslator {
 
         List<String> configs = new ArrayList<>();
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
-        MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rewrite(configs, classes, others);
+        MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rules(replacements).rewrite(configs, classes, others);
         Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(replacements).rewrite(prepared.classes);
         others = prepared.resources;
         Map<String, byte[]> lowered = new JavaLevel(JavaLevel.running(), new GameIndex()).lower(rewritten.classes,
