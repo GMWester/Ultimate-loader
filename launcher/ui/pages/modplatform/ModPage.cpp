@@ -47,6 +47,8 @@
 
 #include "Application.h"
 #include "ui/dialogs/ResourceDownloadDialog.h"
+#include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 
 namespace {
 ResourceDownload::ResourceDescriptor prepareModDescriptor()
@@ -147,6 +149,31 @@ void ModPage::openProject(const QVariant& projectID)
 
     m_filterWidget->setLoaderVersionOnly(true);
     m_ui->resourceFilterButton->setVisible(true);
+}
+
+int ModPage::buildDistance(const ModPlatform::IndexedVersion& version) const
+{
+    auto* profile = static_cast<const MinecraftInstance&>(m_baseInstance).getPackProfile();
+    if (!UltimateLoader::isInstalled(*profile)) {
+        return 0;
+    }
+    return UltimateLoader::distance(version.mcVersion, version.loaders, profile->getComponentVersion("net.minecraft"),
+                                    UltimateLoader::currentBase(*profile));
+}
+
+QString ModPage::buildNote(const ModPlatform::IndexedVersion& version) const
+{
+    if (buildDistance(version) == 0) {
+        return {};
+    }
+    QStringList loaders;
+    for (const auto loader : ModLoaderType::all()) {
+        if (version.loaders.contains(loader)) {
+            loaders.append(loader.displayName());
+        }
+    }
+    const auto game = version.mcVersion.isEmpty() ? QString() : version.mcVersion.last();
+    return tr(" (%1 %2, will be translated)", "a loader and a version of Minecraft").arg(loaders.join('/'), game);
 }
 
 void ModPage::prepareProviderCategories()

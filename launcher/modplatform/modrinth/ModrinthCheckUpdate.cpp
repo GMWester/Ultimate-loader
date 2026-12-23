@@ -14,6 +14,8 @@
 
 #include "tasks/ConcurrentTask.h"
 
+#include <algorithm>
+
 ModrinthCheckUpdate::ModrinthCheckUpdate(QList<Resource*>& resources,
                                          std::vector<Version>& mcVersions,
                                          QSet<ModLoaderType> loadersList,
@@ -37,6 +39,14 @@ ModrinthCheckUpdate::ModrinthCheckUpdate(QList<Resource*>& resources,
             }
         }
     }
+}
+
+void ModrinthCheckUpdate::setPreferredLoaders(const QList<ModLoaderType>& loaders)
+{
+    std::ranges::stable_sort(m_tryList, {}, [&loaders](const ModLoaderType loader) {
+        const auto place = loaders.indexOf(loader);
+        return place < 0 ? loaders.size() : place;
+    });
 }
 
 bool ModrinthCheckUpdate::abort()

@@ -52,6 +52,37 @@ class UltimateLoaderTest : public QObject {
         QCOMPARE(base.isValid() ? base.toString() : QString(), expected);
     }
 
+    void modsOfTheseLoadersCanBeUsed()
+    {
+        // Forge and NeoForge can take in Fabric mods. The other way round there is nothing to put Forge mods on.
+        QCOMPARE(UltimateLoader::usableLoaders(ModLoaderType::NeoForge),
+                 (QList<ModLoaderType>{ ModLoaderType::NeoForge, ModLoaderType::Forge, ModLoaderType::Fabric, ModLoaderType::Quilt }));
+        QCOMPARE(UltimateLoader::usableLoaders(ModLoaderType::Forge).first(), ModLoaderType(ModLoaderType::Forge));
+        QCOMPARE(UltimateLoader::usableLoaders(ModLoaderType::Fabric), (QList<ModLoaderType>{ ModLoaderType::Fabric, ModLoaderType::Quilt }));
+        QCOMPARE(UltimateLoader::usableLoaders(ModLoaderType::Quilt), (QList<ModLoaderType>{ ModLoaderType::Quilt, ModLoaderType::Fabric }));
+        QVERIFY(UltimateLoader::usableLoaders(ModLoaderType::invalid()).isEmpty());
+    }
+
+    void theBestBuildComesFirst()
+    {
+        const auto distance = [](const QStringList& games, const QSet<ModLoaderType>& loaders) {
+            return UltimateLoader::distance(games, loaders, "1.21.1", ModLoaderType::NeoForge);
+        };
+        const QList<int> order{
+            distance({ "1.21", "1.21.1" }, { ModLoaderType::Fabric, ModLoaderType::NeoForge }),  // made for it
+            distance({ "1.21.1" }, { ModLoaderType::Forge }),
+            distance({ "1.21.1" }, { ModLoaderType::Fabric }),
+            distance({ "1.21.4" }, { ModLoaderType::NeoForge }),  // the same family of versions
+            distance({ "1.20.4" }, { ModLoaderType::NeoForge }),
+            distance({ "1.20.1" }, { ModLoaderType::Fabric }),
+            distance({ "26.2" }, { ModLoaderType::NeoForge }),  // from newer games less comes along
+        };
+        QCOMPARE(order.first(), 0);
+        QVERIFY(std::ranges::is_sorted(order) && std::ranges::adjacent_find(order) == order.end());
+        QCOMPARE(UltimateLoader::distance({ "1.20.1" }, { ModLoaderType::Forge }, "1.20.1", ModLoaderType::NeoForge), 0);
+        QCOMPARE(UltimateLoader::distance({ "1.21.1" }, { ModLoaderType::Fabric }, "1.21.1", ModLoaderType::Quilt), 0);
+    }
+
     void agentIsToldWhatIsStarting()
     {
         QCOMPARE(UltimateLoader::agentArgument("1.21.1", ModLoaderType::NeoForge, "21.1.268"),

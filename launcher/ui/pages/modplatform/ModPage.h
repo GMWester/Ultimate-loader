@@ -38,6 +38,9 @@ class ModPage : public ResourcePage {
    protected:
     void openProject(const QVariant& projectID) override;
 
+    int buildDistance(const ModPlatform::IndexedVersion& version) const override;
+    QString buildNote(const ModPlatform::IndexedVersion& version) const override;
+
    protected:
     std::unique_ptr<ModFilterWidget> m_filterWidget;
     std::shared_ptr<ModFilterWidget::Filter> m_filter;

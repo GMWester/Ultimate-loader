@@ -20,7 +20,10 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
+
 #include "Application.h"
+#include "Version.h"
 #include "minecraft/Component.h"
 #include "minecraft/PackProfile.h"
 
@@ -83,6 +86,51 @@ ModLoaderType chooseBase(const QString& gameVersion, const QSet<ModLoaderType>& 
         }
     }
     return ModLoaderType::invalid();
+}
+
+QList<ModLoaderType> usableLoaders(const ModLoaderType base)
+{
+    if (base == ModLoaderType::NeoForge) {
+        return { ModLoaderType::NeoForge, ModLoaderType::Forge, ModLoaderType::Fabric, ModLoaderType::Quilt };
+    }
+    if (base == ModLoaderType::Forge) {
+        return { ModLoaderType::Forge, ModLoaderType::NeoForge, ModLoaderType::Fabric, ModLoaderType::Quilt };
+    }
+    // Forge's mods need the changes Forge makes to the game, so nothing can take them in without it.
+    if (base == ModLoaderType::Quilt) {
+        return { ModLoaderType::Quilt, ModLoaderType::Fabric };
+    }
+    if (base == ModLoaderType::Fabric) {
+        return { ModLoaderType::Fabric, ModLoaderType::Quilt };
+    }
+    return {};
+}
+
+int distance(const QStringList& gameVersions, const QSet<ModLoaderType>& loaders, const QString& game, const ModLoaderType base)
+{
+    const auto isForge = [](const ModLoaderType loader) { return loader == ModLoaderType::Forge || loader == ModLoaderType::NeoForge; };
+    // The first version of NeoForge took the same mods as Forge, and Quilt takes those of Fabric.
+    const bool native = loaders.contains(base) || (base == ModLoaderType::Quilt && loaders.contains(ModLoaderType::Fabric)) ||
+                        (game == "1.20.1" && isForge(base) && std::ranges::any_of(loaders, isForge));
+    const bool family = std::ranges::any_of(loaders, [&](const ModLoaderType loader) { return isForge(loader) == isForge(base); });
+    const int byLoader = native ? 0 : family ? 1 : 2;
+
+    constexpr int loaderSteps = 3;
+    if (gameVersions.contains(game)) {
+        return byLoader;
+    }
+    const auto familyOf = [](const QString& version) { return version.section('.', 0, 1); };
+    int byGame = 3;
+    for (const auto& version : gameVersions) {
+        if (familyOf(version) == familyOf(game)) {
+            byGame = 1;
+            break;
+        }
+        if (Version(version) < Version(game)) {
+            byGame = std::min(byGame, 2);
+        }
+    }
+    return byGame * loaderSteps + byLoader;
 }
 
 QString agentArgument(const QString& gameVersion, const ModLoaderType base, const QString& baseVersion)

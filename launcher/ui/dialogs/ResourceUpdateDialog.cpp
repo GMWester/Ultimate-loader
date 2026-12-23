@@ -18,6 +18,7 @@
 
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 
 #include "modplatform/EnsureMetadataTask.h"
 #include "modplatform/flame/FlameCheckUpdate.h"
@@ -113,6 +114,10 @@ void ResourceUpdateDialog::checkCandidates()
 
     if (!m_modrinthToUpdate.empty()) {
         m_modrinthCheckTask.reset(new ModrinthCheckUpdate(m_modrinthToUpdate, versions, m_loadersList, m_resourceModel, m_releaseTypes));
+        if (auto* profile = m_instance->getPackProfile(); UltimateLoader::isInstalled(*profile)) {
+            // A build made for this very game and loader beats anything that has to be translated.
+            m_modrinthCheckTask->setPreferredLoaders(UltimateLoader::usableLoaders(UltimateLoader::currentBase(*profile)));
+        }
         connect(m_modrinthCheckTask.get(), &CheckUpdateTask::checkFailed, this,
                 [this](Resource* resource, const QString& reason, const QUrl& recoverUrl) {
                     m_failedCheckUpdate.append({ resource, reason, recoverUrl });

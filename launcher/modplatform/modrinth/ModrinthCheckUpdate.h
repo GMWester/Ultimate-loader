@@ -13,6 +13,9 @@ class ModrinthCheckUpdate : public CheckUpdateTask {
                         ResourceFolderModel* resourceModel,
                         std::vector<ModPlatform::IndexedVersionType> releaseTypes = {});
 
+    /// Look for builds for these first, in this order.
+    void setPreferredLoaders(const QList<ModLoaderType>& loaders);
+
    public slots:
     bool abort() override;
 

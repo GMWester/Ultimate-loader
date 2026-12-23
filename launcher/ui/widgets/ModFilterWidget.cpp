@@ -48,6 +48,7 @@
 
 #include "Application.h"
 #include "minecraft/PackProfile.h"
+#include "minecraft/UltimateLoader.h"
 
 namespace {
 
@@ -236,10 +237,7 @@ ModFilterWidget::ModFilterWidget(MinecraftInstance* instance, bool extended, con
     if (m_instance) {
         m_filter->hideInstalled = false;
         m_filter->side = ModPlatform::SideType::NoSide;  // or "both"
-        auto def = m_instance->getPackProfile()->getComponentVersion("net.minecraft");
-        m_filter->versions.emplace_back(def);
-        m_ui->versions->setCheckedItems({ def });
-        m_ui->version->setCurrentIndex(m_ui->version->findText(def));
+        selectInstanceVersion();
     } else {
         m_ui->hideInstalled->hide();
     }
@@ -356,6 +354,13 @@ void ModFilterWidget::prepareBasicFilter()
 
 void ModFilterWidget::selectInstanceVersion()
 {
+    if (UltimateLoader::isInstalled(*m_instance->getPackProfile())) {
+        // Mods for any version can be used, so nothing is left out. The best build of each comes first in its list.
+        m_filter->versions.clear();
+        m_ui->versions->setCheckedItems({});
+        m_ui->version->setCurrentIndex(0);
+        return;
+    }
     auto def = m_instance->getPackProfile()->getComponentVersion("net.minecraft");
     m_filter->versions = { def };
     m_ui->versions->setCheckedItems({ def });

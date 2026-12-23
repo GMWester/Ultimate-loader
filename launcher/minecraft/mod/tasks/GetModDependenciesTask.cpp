@@ -29,6 +29,7 @@
 #include "minecraft/mod/MetadataHandler.h"
 #include "minecraft/mod/ModFolderModel.h"
 #include "minecraft/mod/ResourceFolderModel.h"
+#include "minecraft/UltimateLoader.h"
 #include "modplatform/ModIndex.h"
 #include "modplatform/ResourceAPI.h"
 #include "tasks/SequentialTask.h"
@@ -87,6 +88,7 @@ GetModDependenciesTask::GetModDependenciesTask(MinecraftInstance* instance,
     , m_selected(std::move(selected))
     , m_version(mcVersion(instance))
     , m_loaderType(instance->getPackProfile()->getSupportedModLoaders())
+    , m_anyVersion(UltimateLoader::isInstalled(*instance->getPackProfile()))
 {
     for (auto* mod : folder->allMods()) {
         m_modsFileNames << mod->fileinfo().fileName();
@@ -111,9 +113,9 @@ GetModDependenciesTask::GetModDependenciesTask(MinecraftInstance* instance,
 void GetModDependenciesTask::prepare()
 {
     for (const auto& sel : m_selected) {
-        if (checkDependencies(sel, m_version, m_loaderType)) {
+        if (m_anyVersion || checkDependencies(sel, m_version, m_loaderType)) {
             for (const auto& dep : getDependenciesForVersion(sel->version, sel->pack->provider)) {
-                addTask(prepareDependencyTask(dep, sel->pack->provider, 20));
+                addTask(prepareDependencyTask(dep, sel->pack->provider, 20, &sel->version));
             }
         }
     }
@@ -197,7 +199,8 @@ void GetModDependenciesTask::subTaskFailed(Task::Ptr task, const QString& msg)
 
 Task::Ptr GetModDependenciesTask::prepareDependencyTask(const ModPlatform::Dependency& dep,
                                                         const ModPlatform::ResourceProvider providerName,
-                                                        int level)
+                                                        int level,
+                                                        const ModPlatform::IndexedVersion* parent)
 {
     auto pDep = std::make_shared<PackDependency>();
     pDep->dependency = dep;
@@ -216,9 +219,12 @@ Task::Ptr GetModDependenciesTask::prepareDependencyTask(const ModPlatform::Depen
         tasks->addTask(getProjectInfoTask(pDep));
     }
 
-    ResourceAPI::DependencySearchArgs args = {
-        .dependency = dep, .mcVersion = m_version, .loader = m_loaderType, .includeChangelog = true
-    };
+    // A mod for another game or loader needs the libraries that were made for the same.
+    const bool foreign = parent != nullptr && m_anyVersion && !parent->mcVersion.isEmpty() && !parent->mcVersion.contains(m_version.toString());
+    ResourceAPI::DependencySearchArgs args = { .dependency = dep,
+                                               .mcVersion = foreign ? Version(parent->mcVersion.last()) : m_version,
+                                               .loader = parent != nullptr && m_anyVersion && !parent->loaders.isEmpty() ? parent->loaders : m_loaderType,
+                                               .includeChangelog = true };
     ResourceAPI::Callback<ModPlatform::IndexedVersion> callbacks;
     callbacks.onFail = [](const QString& reason, int) {
         qCritical() << tr("A network error occurred. Could not load project dependencies:%1").arg(reason);
@@ -264,7 +270,7 @@ Task::Ptr GetModDependenciesTask::prepareDependencyTask(const ModPlatform::Depen
             return;
         }
         for (const auto& dependency : getDependenciesForVersion(pDep->version, provider)) {
-            addTask(prepareDependencyTask(dependency, provider, level - 1));
+            addTask(prepareDependencyTask(dependency, provider, level - 1, &pDep->version));
         }
     };
 

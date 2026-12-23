@@ -351,7 +351,7 @@ void ResourcePage::refreshVersionComboBox()
 
         auto& version = currentPack->versions[versionIndex];
 
-        m_ui->versionSelectionBox->setItemText(i, versionText(version, installedVersion));
+        m_ui->versionSelectionBox->setItemText(i, versionText(version, installedVersion) + buildNote(version));
     }
 }
 
@@ -394,13 +394,18 @@ void ResourcePage::versionListUpdated(const QModelIndex& index)
 
             auto installedVersion = m_model->getInstalledPackVersion(currentPack);
 
+            QList<int> order;
             for (int i = 0; i < currentPack->versions.size(); i++) {
-                auto& version = currentPack->versions[i];
-                if (!m_model->checkVersionFilters(version)) {
-                    continue;
+                if (m_model->checkVersionFilters(currentPack->versions[i])) {
+                    order.append(i);
                 }
+            }
+            std::ranges::stable_sort(order, {}, [this, &currentPack](int i) { return buildDistance(currentPack->versions[i]); });
 
-                m_ui->versionSelectionBox->addItem(versionText(version, installedVersion), QVariant(i));
+            for (const int i : order) {
+                auto& version = currentPack->versions[i];
+
+                m_ui->versionSelectionBox->addItem(versionText(version, installedVersion) + buildNote(version), QVariant(i));
 
                 if (versionChosen) {
                     continue;

@@ -51,6 +51,12 @@ ModLoaderType currentBase(PackProfile& profile);
 /// The best loader to put underneath, out of those that exist for a game version. Invalid when there is none.
 ModLoaderType chooseBase(const QString& gameVersion, const QSet<ModLoaderType>& available);
 
+/// Every loader whose mods can be used on top of a base. The base's own comes first.
+QList<ModLoaderType> usableLoaders(ModLoaderType base);
+
+/// How far a build of a mod is from what an instance runs. 0 is one that was made for it, and less is better.
+int distance(const QStringList& gameVersions, const QSet<ModLoaderType>& loaders, const QString& game, ModLoaderType base);
+
 /// What the loader is told about the game that is starting.
 QString agentArgument(const QString& gameVersion, ModLoaderType base, const QString& baseVersion);
 

@@ -127,6 +127,11 @@ class ResourcePage : public QWidget, public BasePage {
     void openUrl(QUrl);
 
     void refreshVersionComboBox();
+
+    /// How far a build is from what the instance needs. Lists keep their order as long as this is the same for all.
+    virtual int buildDistance(const ModPlatform::IndexedVersion&) const { return 0; }
+    /// What to say about a build besides its name.
+    virtual QString buildNote(const ModPlatform::IndexedVersion&) const { return {}; }
     void restoreSelectedVersion(const ModPlatform::IndexedPack::Ptr& currentPack);
 
    public:

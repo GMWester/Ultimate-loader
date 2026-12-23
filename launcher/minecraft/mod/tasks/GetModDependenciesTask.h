@@ -71,7 +71,10 @@ class GetModDependenciesTask : public SequentialTask {
 
    protected slots:
     void subTaskFailed(Task::Ptr task, const QString& msg) override;
-    Task::Ptr prepareDependencyTask(const ModPlatform::Dependency&, ModPlatform::ResourceProvider, int);
+    Task::Ptr prepareDependencyTask(const ModPlatform::Dependency&,
+                                    ModPlatform::ResourceProvider,
+                                    int,
+                                    const ModPlatform::IndexedVersion* parent = nullptr);
     QList<ModPlatform::Dependency> getDependenciesForVersion(const ModPlatform::IndexedVersion&,
                                                              ModPlatform::ResourceProvider providerName);
     void prepare();
@@ -90,4 +93,5 @@ class GetModDependenciesTask : public SequentialTask {
 
     Version m_version;
     QSet<ModLoaderType> m_loaderType;
+    bool m_anyVersion;  // whether mods for other versions and loaders can be used as well
 };

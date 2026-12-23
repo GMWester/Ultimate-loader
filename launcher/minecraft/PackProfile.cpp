@@ -68,6 +68,7 @@
 #include "modplatform/ModIndex.h"
 
 #include "minecraft/Logging.h"
+#include "minecraft/UltimateLoader.h"
 
 #include "settings/Setting.h"
 
@@ -1056,6 +1057,11 @@ QSet<ModLoaderType> PackProfile::getSupportedModLoaders() const
     }
     if (getComponentVersion("net.minecraft") == "1.20.1" && loaders.contains(ModLoaderType::NeoForge)) {
         loaders.insert(ModLoaderType::Forge);
+    }
+    if (auto* profile = d->m_instance->getPackProfile(); profile != nullptr && UltimateLoader::isInstalled(*profile)) {
+        for (const auto loader : UltimateLoader::usableLoaders(UltimateLoader::currentBase(*profile))) {
+            loaders.insert(loader);
+        }
     }
     return loaders;
 }
