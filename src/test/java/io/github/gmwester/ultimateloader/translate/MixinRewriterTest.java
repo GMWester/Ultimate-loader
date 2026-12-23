@@ -261,6 +261,22 @@ class MixinRewriterTest extends MixinBench {
     }
 
     @Test
+    void theGamesOwnMethodStaysWhenItHasChangedALot() {
+        String rest = " public void a() { } public void b() { } public void c() { } public void d() { } public void e() { } public void f() { } public void g() { } }";
+        oldGame = new String[] {"package g; public class World { public void load() { a(); b(); c(); d(); } public void save() { a(); b(); c(); d(); e(); f(); }" + rest};
+        newGame = new String[] {"package g; public class World { public void load() { a(); e(); f(); d(); } public void save() { a(); net.neoforged.Hooks.fire(); net.neoforged.Hooks.fire(); net.neoforged.Hooks.fire(); b(); c(); d(); e(); g(); f(); }" + rest,
+                "package net.neoforged; public class Hooks { public static void fire() { } }"};
+        String mixin = IMPORTS + "@Mixin(g.World.class) public class A { @Overwrite public void load() { } @Overwrite public void save() { } }";
+        translate(null, mixin);
+        assertFalse(has(node("mod/mixin/A"), "load"), "what replaces it is made of the old one");
+        assertTrue(has(node("mod/mixin/A"), "save"), "that one does nearly the same as before");
+        assertTrue(notes.toString().contains("has changed"), notes.toString());
+        otherGame = false; // it was a loader then, and the mod was made for this version
+        translate(null, mixin);
+        assertTrue(has(node("mod/mixin/A"), "load"));
+    }
+
+    @Test
     void whatReliesOnAPartThatDoesNotFitGoesWithIt() {
         translate(null, IMPORTS + "@Mixin(g.World.class) public class A { private String seen; private int count; private boolean on; private String start = \"x\"; private String kept;"
                 + " @Inject(method = \"rain\", at = @At(\"HEAD\")) private void fill(CallbackInfo ci) { Runnable r = () -> { seen = \"a\"; count = 4; }; r.run(); on = true; start = \"b\"; kept = \"c\"; }"

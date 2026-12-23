@@ -4,6 +4,7 @@ import io.github.gmwester.ultimateloader.game.Added;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.host.Host;
 import io.github.gmwester.ultimateloader.link.NameMap;
+import io.github.gmwester.ultimateloader.version.McVersion;
 import io.github.gmwester.ultimateloader.mod.ModFile;
 import io.github.gmwester.ultimateloader.mod.ModInfo;
 import io.github.gmwester.ultimateloader.mod.ModReader;
@@ -53,6 +54,7 @@ public final class ModTranslator {
     private final GameIndex game;
     private final Collection<String> present;
     private Added mixedIn = new Added();
+    private McVersion madeFor;
 
     /**
      * @param game everything a mod can call on the host
@@ -67,6 +69,12 @@ public final class ModTranslator {
     /** @param more what the mod and those it needs add to the game's classes, in the mod's own names */
     public ModTranslator adding(Added more) {
         mixedIn = more;
+        return this;
+    }
+
+    /** @param version the game the mod was made for */
+    public ModTranslator from(McVersion version) {
+        madeFor = version;
         return this;
     }
 
@@ -95,7 +103,7 @@ public final class ModTranslator {
         List<String> configs = new ArrayList<>();
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
         MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rules(replacements)
-                .without(host.loader.isForgeLike() && mod.loader.isFabricLike() ? MixinRewriter.notOnForge() : Collections.<String>emptySet()).rewrite(configs, classes, others);
+                .without(host.loader.isForgeLike() && mod.loader.isFabricLike() ? MixinRewriter.notOnForge() : Collections.<String>emptySet()).otherGame(madeFor != null && !madeFor.equals(host.game)).rewrite(configs, classes, others);
         Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).adding(mixedIn).rename(prepared.renamed).rules(replacements).shims(prepared.shims).rewrite(prepared.classes);
         others = prepared.resources;
         Map<String, byte[]> lowered = new JavaLevel(JavaLevel.running(), new GameIndex()).lower(rewritten.classes,

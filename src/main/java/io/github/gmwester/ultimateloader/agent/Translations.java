@@ -420,7 +420,7 @@ final class Translations {
         Notes notes = new Notes();
         List<Path> adding = new ArrayList<>(Collections.singletonList(decision.file().path()));
         for (ModFile needed : foundations) adding.add(needed.path());
-        ModTranslator.Result result = new ModTranslator(host, game(), present).adding(Added.by(adding, true)).translate(decision.file(), mod, names, source, rules, out, notes);
+        ModTranslator.Result result = new ModTranslator(host, game(), present).adding(Added.by(adding, true)).from(decision.madeFor()).translate(decision.file(), mod, names, source, rules, out, notes);
         Status status = notes.hasLosses() ? Status.PARTIAL : Status.TRANSLATED;
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("status", status.name());

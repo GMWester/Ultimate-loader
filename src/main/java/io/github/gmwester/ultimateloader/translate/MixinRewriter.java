@@ -61,6 +61,8 @@ final class MixinRewriter {
     private static final String AT = "Lorg/spongepowered/asm/mixin/injection/At;";
     private static final String CALLBACK = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo";
     private static final String[] LISTS = {"mixins", "client", "server"};
+    /** A mod that replaces a method brings a version of the old one. Below this the game's own is left alone, as the two no longer mean the same. */
+    private static final double STILL_THE_SAME = 0.85;
     /** How many calls before and after a place say where it is. */
     private static final int NEAR = 6;
 
@@ -101,6 +103,7 @@ final class MixinRewriter {
     /** Why the change that is being looked at does not fit. For whoever works on this loader. */
     private String why = "";
     private boolean adapted;
+    private boolean otherGame;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
         this.modId = modId;
@@ -119,6 +122,12 @@ final class MixinRewriter {
     MixinRewriter rules(Rules rules) {
         this.rules = rules;
         shapes.rules(rules);
+        return this;
+    }
+
+    /** @param is whether the mod was made for another version of the game, and not only for another loader */
+    MixinRewriter otherGame(boolean is) {
+        otherGame = is;
         return this;
     }
 
@@ -411,6 +420,7 @@ final class MixinRewriter {
         Set<String> filled = filled(node);
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
+            why = "";
             if (only != null && isAccessor(method)) {
                 body(work, method, only);
             } else if (isAccessor(method)) {
@@ -1170,12 +1180,27 @@ final class MixinRewriter {
         for (int i = 0; i < work.from.size(); i++) {
             Target there = names.method(work.from.get(i), method.name, method.desc);
             ClassInfo target = host.get(work.to.get(i));
-            if (there == null || target != null && !target.methods.containsKey(there.name + names.desc(method.desc))) continue;
+            MemberInfo now = there == null || target == null ? null : target.methods.get(there.name + names.desc(method.desc));
+            if (there == null || target != null && now == null) continue;
+            if (otherGame && now != null) {
+                double same = alike(oldCode(new Target(work.from.get(i), method.name, method.desc)), code(now));
+                if (same < STILL_THE_SAME && because("the game's own has changed, only " + Math.round(100 * same) + "% is as before")) continue;
+            }
             result.renamed.put(work.node.name + "." + method.name + method.desc, there.name);
             return true;
         }
         work.drop(method.name + method.desc);
         return false;
+    }
+
+    /** How much of what a method of the game did it still does. What loaders added to it does not count. */
+    private double alike(MethodNode old, MethodNode now) {
+        if (old == null || now == null) return 1;
+        List<Places.Step> before = Places.steps(old, names);
+        List<Places.Step> after = Places.steps(now, null);
+        before.removeIf(step -> isLoaders(step.insn));
+        after.removeIf(step -> isLoaders(step.insn));
+        return Places.alike(before, after);
     }
 
     // Injections.

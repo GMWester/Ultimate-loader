@@ -59,6 +59,7 @@ abstract class MixinBench {
     String[] theirs = ANNOTATIONS;
     Set<String> unwanted = java.util.Collections.emptySet();
     String level = "JAVA_8";
+    boolean otherGame = true;
     /** Rules like those that come with the loader, for these games. */
     String rules = "";
     Notes notes;
@@ -111,7 +112,7 @@ abstract class MixinBench {
         if (refmap != null) resources.put("r.json", refmap.getBytes(StandardCharsets.UTF_8));
         io.github.gmwester.ultimateloader.link.NameMap same = new io.github.gmwester.ultimateloader.link.Chain();
         Rules parsed = Rules.parse(rules, new Shims(new java.util.HashMap<>()), before.keySet(), from, same, after.keySet(), host, same);
-        MixinRewriter rewriter = new MixinRewriter("mod", names, from, host, notes).rules(parsed).without(unwanted);
+        MixinRewriter rewriter = new MixinRewriter("mod", names, from, host, notes).rules(parsed).without(unwanted).otherGame(otherGame);
         MixinRewriter.Result prepared = rewriter.rewrite(java.util.Collections.singletonList("mod.mixins.json"), mod, resources);
         Rewritten rewritten = new ClassRewriter("mod", names, from, host, notes).rename(prepared.renamed).rules(parsed).shims(prepared.shims).rewrite(prepared.classes);
         classes = rewritten.classes;
