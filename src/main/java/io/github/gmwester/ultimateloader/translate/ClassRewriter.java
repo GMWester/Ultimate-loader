@@ -449,7 +449,9 @@ public final class ClassRewriter extends Remapper {
             for (MethodNode method : node.methods) findLater(method);
             for (MethodNode method : new ArrayList<>(node.methods)) {
                 boolean handler = isHandler(method);
-                if (handler || entered.contains(method.name + method.desc)) guard(method, handler);
+                // What Java adds to connect two shapes of a method only calls the real one, and Mixin wants to recognise it.
+                boolean connects = (method.access & ACC_BRIDGE) != 0;
+                if (handler || !connects && entered.contains(method.name + method.desc)) guard(method, handler);
             }
             dropHandlers();
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;

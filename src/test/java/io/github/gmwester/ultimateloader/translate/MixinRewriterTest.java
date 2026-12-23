@@ -239,4 +239,39 @@ class MixinRewriterTest extends MixinBench {
         assertEquals(0, notes.count(Notes.Kind.MIXIN)); // nothing is missing, the host does it itself
         assertTrue(MixinRewriter.notOnForge().contains("net/fabricmc/fabric/mixin/resource/loader/DefaultResourcePackMixin"));
     }
+
+    @Test
+    void amongSeveralMethodsOfOneNameTheOneThatGrewIsFound() {
+        oldGame = new String[] {"package g; public class World { public void load(String s, int n) { } public void load(long l) { } }"};
+        newGame = new String[] {"package g; public class World { public void load(String s, int n, boolean b) { } public void load(String s, int n, boolean b, boolean c) { } public void load(long l) { } public void load() { } }"};
+        translate(null, IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"load(Ljava/lang/String;I)V\", at = @At(\"HEAD\")) private void mine(String s, int n, CallbackInfo ci) { } }");
+        assertEquals("[load(Ljava/lang/String;IZ)V]", value(annotation(method(node("mod/mixin/A"), "mine"), "Inject"), "method").toString());
+    }
+
+    @Test
+    void partsThatRelyOnEachOtherGoTogether() {
+        String mixin = IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"rain\", at = @At(\"HEAD\")) private void a(CallbackInfo ci) {} @Inject(method = \"light\", at = @At(\"HEAD\")) private void b(int x, CallbackInfo ci) {} }";
+        translate(null, mixin);
+        assertEquals("[A]", config.get("mixins").toString());
+        unwanted = java.util.Collections.singleton("whole mod/mixin/A");
+        translate(null, mixin);
+        assertEquals("[]", config.get("mixins").toString());
+        assertFalse(classes.containsKey("mod/mixin/A"));
+    }
+
+    @Test
+    void theJavaLevelIsOneTheHostKnows() {
+        String mixin = IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"light\", at = @At(\"HEAD\")) private void b(int x, CallbackInfo ci) {} }";
+        level = "JAVA_25";
+        translate(null, mixin);
+        assertEquals("JAVA_25", config.get("compatibilityLevel")); // nothing is known about this host
+        String[] more = java.util.Arrays.copyOf(newGame, newGame.length + 1);
+        more[newGame.length] = "package org.spongepowered.asm.mixin; public class MixinEnvironment { public enum CompatibilityLevel { JAVA_6, JAVA_17, JAVA_22, MAX_SUPPORTED } }";
+        newGame = more;
+        translate(null, mixin);
+        assertEquals("JAVA_22", config.get("compatibilityLevel"));
+        level = "JAVA_17";
+        translate(null, mixin);
+        assertEquals("JAVA_17", config.get("compatibilityLevel"));
+    }
 }

@@ -281,6 +281,7 @@ final class MixinRewriter {
         Map<?, ?> refmap = refmap(config.remove("refmap"), resources);
         config.put("required", false);
         config.remove("minVersion");
+        level(config);
         Map<String, Object> injectors = new LinkedHashMap<>();
         if (config.get("injectors") instanceof Map) {
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) config.get("injectors")).entrySet()) injectors.put(entry.getKey().toString(), entry.getValue());
@@ -305,6 +306,18 @@ final class MixinRewriter {
             }
             config.put(list, kept);
         }
+    }
+
+    /** Mixin refuses a file that is meant for a newer Java than it has heard of. */
+    private void level(Map<String, Object> config) {
+        ClassInfo levels = host.get("org/spongepowered/asm/mixin/MixinEnvironment$CompatibilityLevel");
+        Object wanted = config.get("compatibilityLevel");
+        if (levels == null || wanted == null || levels.fields.containsKey(wanted.toString()) || !wanted.toString().matches("JAVA_\\d+")) return;
+        int highest = 0;
+        for (String known : levels.fields.keySet()) {
+            if (known.matches("JAVA_\\d+")) highest = Math.max(highest, Integer.parseInt(known.substring(5)));
+        }
+        if (highest > 0) config.put("compatibilityLevel", "JAVA_" + highest);
     }
 
     private static Map<?, ?> refmap(Object file, Map<String, byte[]> resources) {
@@ -404,6 +417,10 @@ final class MixinRewriter {
             if (injector != null && (needsLost(node, method) || !allowed(node, injector) || !inject(work, method, injector, added))) {
                 work.drop(method.name + method.desc);
                 it.remove();
+                if (unwanted.contains("whole " + name)) {
+                    result.classes.remove(name);
+                    return false;
+                }
             }
         }
         node.methods.addAll(added);
@@ -965,13 +982,28 @@ final class MixinRewriter {
         if (target == null) return new Spot(Selector.write(null, there.name, selector.amount, selector.desc == null ? null : expected, false), null, expected);
         MemberInfo found = expected == null ? null : target.methods.get(there.name + expected);
         if (found == null) found = target.methods.get(there.name + there.desc);
-        if (found == null) {
-            List<MemberInfo> all = target.methodsNamed(there.name);
-            if (all.size() != 1) return null;
-            found = all.get(0);
-        }
+        if (found == null) found = closest(target.methodsNamed(there.name), expected);
+        if (found == null) return null;
         boolean brief = selector.desc == null && found.desc.equals(expected) && target.methodsNamed(there.name).size() == 1;
         return new Spot(Selector.write(null, there.name, selector.amount, brief ? null : found.desc, false), found, expected, desc == null ? null : new Target(from, selector.name, desc));
+    }
+
+    /** The one of several methods that takes everything the old one took and the least besides. Null when that is not clear. */
+    private MemberInfo closest(List<MemberInfo> all, String desc) {
+        if (all.size() == 1 || desc == null) return all.size() == 1 ? all.get(0) : null;
+        Type[] need = Type.getArgumentTypes(desc);
+        MemberInfo best = null;
+        int fewest = Integer.MAX_VALUE;
+        for (MemberInfo method : all) {
+            Type[] have = Type.getArgumentTypes(method.desc);
+            boolean complete = Type.getReturnType(method.desc).getSort() == Type.VOID == (Type.getReturnType(desc).getSort() == Type.VOID);
+            int[] from = shapes.match(have, need);
+            for (int i = 0; i < from.length; i++) complete &= from[i] >= 0 && have[from[i]].equals(need[i]);
+            if (!complete || have.length > fewest) continue;
+            best = have.length == fewest ? null : method;
+            fewest = have.length;
+        }
+        return best;
     }
 
     /** What a method calls, in order. Entries look like {@code owner.name}, since shapes change more often than names. */

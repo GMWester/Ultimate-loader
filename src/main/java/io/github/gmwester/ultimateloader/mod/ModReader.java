@@ -312,17 +312,30 @@ public final class ModReader {
         }
         manifestMixins(mod);
         if (zip.getEntry("META-INF/accesstransformer.cfg") != null) mod.accessRules = "META-INF/accesstransformer.cfg";
-        try {
-            String nested = text("META-INF/jarjar/metadata.json");
-            if (nested != null) {
-                for (Object jar : list(Json.parseObject(nested).get("jars"))) {
-                    mod.nestedJars.add(string(((Map<?, ?>) jar).get("path"), ""));
-                }
-            }
-        } catch (IOException | IllegalArgumentException e) {
+        mod.nestedJars.addAll(nested(zip));
+        return mod;
+    }
+
+    /** The files inside a file of Forge or NeoForge. */
+    private static List<String> nested(ZipFile zip) {
+        List<String> all = new ArrayList<>();
+        ZipEntry entry = zip.getEntry("META-INF/jarjar/metadata.json");
+        if (entry == null) return all;
+        try (InputStream in = zip.getInputStream(entry)) {
+            for (Object jar : list(Json.parseObject(new String(Files2.readAll(in), StandardCharsets.UTF_8)).get("jars"))) all.add(string(((Map<?, ?>) jar).get("path"), ""));
+        } catch (IOException | IllegalArgumentException | ClassCastException e) {
             // The mod still loads without its extra libraries, and the loader says which are missing.
         }
-        return mod;
+        return all;
+    }
+
+    /** The same for a file that need not be a mod. */
+    public static List<String> nested(Path file) {
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            return nested(zip);
+        } catch (IOException e) {
+            return new ArrayList<>();
+        }
     }
 
     private void manifestMixins(ModInfo mod) {

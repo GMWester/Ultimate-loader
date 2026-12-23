@@ -2,9 +2,14 @@
 # or their game is put together differently. Each line is a mixin class, mostly from Fabric API.
 #
 #   both Class.method     stays, but adds to the list it is given instead of replacing it
+#   whole Class           its parts rely on each other, so it goes altogether when one of them does not fit
 
 # Looks for the game's own jar on the disk, which Forge has taken apart.
 net/fabricmc/fabric/mixin/resource/loader/DefaultResourcePackMixin
 
 # The registries that data packs fill. Forge and NeoForge have some of their own.
 both net/fabricmc/fabric/mixin/registry/sync/SaveLoadingMixin.modifyLoadedEntries
+both net/fabricmc/fabric/mixin/registry/sync/WorldLoaderMixin.modifyLoadedEntries
+
+# One part says whose registries are being read, and another asks for that.
+whole net/fabricmc/fabric/mixin/registry/sync/RegistryDataLoaderMixin

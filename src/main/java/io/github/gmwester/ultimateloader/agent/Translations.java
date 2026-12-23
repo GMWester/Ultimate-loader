@@ -98,7 +98,11 @@ final class Translations {
         this.universe = new Universe(new GameFiles(fetcher));
         surroundings.append(host).append(' ').append(System.getProperty("java.class.version")).append(' ').append(build());
         Collections.addAll(present, "minecraft", "java", "fabricloader");
-        for (Path own : HostClasses.own(host)) include(ModReader.read(own), nativeJars, true);
+        Set<Path> own = new LinkedHashSet<>(HostClasses.own(host));
+        for (Path library : host.loader.isForgeLike() ? host.classPath : Collections.<Path>emptyList()) {
+            if (!ModReader.nested(library).isEmpty()) own.add(library);
+        }
+        for (Path file : own) include(ModReader.read(file), nativeJars, true);
         for (ModFile file : native_) {
             surroundings.append(' ').append(file.sha256());
             include(file, nativeJars);
@@ -197,14 +201,16 @@ final class Translations {
     /** @param own whether it belongs to the host itself, whatever its description looks like */
     private void include(ModFile file, List<Path> jars, boolean own) throws IOException {
         jars.add(file.path());
+        Set<String> inside = new LinkedHashSet<>(own ? ModReader.nested(file.path()) : Collections.<String>emptyList());
         for (ModInfo mod : file.identities()) {
             if (jars == nativeJars && !own && !host.runs(mod.loader)) continue;
             present.add(mod.id);
             present.addAll(mod.provides);
-            for (String nested : mod.nestedJars) {
-                Path unpacked = unpack(file.path(), nested);
-                if (unpacked != null) include(ModReader.read(unpacked), jars, own);
-            }
+            inside.addAll(mod.nestedJars);
+        }
+        for (String nested : inside) {
+            Path unpacked = unpack(file.path(), nested);
+            if (unpacked != null) include(ModReader.read(unpacked), jars, own);
         }
     }
 

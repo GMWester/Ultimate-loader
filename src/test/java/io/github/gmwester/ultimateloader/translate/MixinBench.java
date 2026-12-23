@@ -53,6 +53,7 @@ abstract class MixinBench {
     String[] oldGame;
     String[] newGame;
     Set<String> unwanted = java.util.Collections.emptySet();
+    String level = "JAVA_8";
     /** Rules like those that come with the loader, for these games. */
     String rules = "";
     Notes notes;
@@ -100,7 +101,7 @@ abstract class MixinBench {
         notes = new Notes();
         Map<String, byte[]> resources = new TreeMap<>();
         List<String> list = mod.keySet().stream().filter(n -> n.startsWith("mod/mixin/")).map(n -> n.substring(10)).collect(Collectors.toList());
-        StringBuilder json = new StringBuilder("{\"required\":true,\"package\":\"mod.mixin\",\"refmap\":\"r.json\",\"injectors\":{\"defaultRequire\":1},\"mixins\":[");
+        StringBuilder json = new StringBuilder("{\"compatibilityLevel\":\"" + level + "\",\"required\":true,\"package\":\"mod.mixin\",\"refmap\":\"r.json\",\"injectors\":{\"defaultRequire\":1},\"mixins\":[");
         for (String name : list) json.append(json.charAt(json.length() - 1) == '[' ? "" : ",").append('"').append(name).append('"');
         resources.put("mod.mixins.json", json.append("]}").toString().getBytes(StandardCharsets.UTF_8));
         if (refmap != null) resources.put("r.json", refmap.getBytes(StandardCharsets.UTF_8));

@@ -106,7 +106,7 @@ public final class AcrossNames extends NameMap {
         if (!fromNames.contains(owner)) return new Target(there, name, wanted);
         // The same name in another shape. It has to be clear which one is meant.
         MemberInfo best = null;
-        int bestScore = -1;
+        int bestScore = Integer.MIN_VALUE;
         boolean tie = false;
         for (ClassInfo above : to.lineage(there)) {
             for (MemberInfo candidate : above.methodsNamed(name)) {
@@ -133,7 +133,8 @@ public final class AcrossNames extends NameMap {
         while (front < a.length && front < b.length && a[front].equals(b[front])) front++;
         int back = 0;
         while (back < a.length - front && back < b.length - front && a[a.length - 1 - back].equals(b[b.length - 1 - back])) back++;
-        return (front + back) * 4 + (Type.getReturnType(one).equals(Type.getReturnType(other)) ? 1 : 0) + (a.length == b.length ? 2 : 0);
+        int alike = (front + back) * 4 + (Type.getReturnType(one).equals(Type.getReturnType(other)) ? 1 : 0) + (a.length == b.length ? 2 : 0);
+        return alike * 8 - Math.min(7, Math.abs(a.length - b.length)); // among those that are just as close, the one that changed least
     }
 
     @Override
