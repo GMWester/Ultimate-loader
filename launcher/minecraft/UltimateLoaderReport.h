@@ -34,6 +34,8 @@ class UltimateLoaderReport {
         QString madeFor;
         Status status = Status::Native;
         QStringList notes;
+        /// Whether this is how a start went, and not only what is expected of the next one.
+        bool happened = false;
     };
 
     /// Never fails. Anything that is not a report gives an invalid one.
@@ -49,7 +51,7 @@ class UltimateLoaderReport {
     UltimateLoaderReport updatedBy(const UltimateLoaderReport& earlier) const;
 
     /// A few words for the mods list.
-    static QString title(Status status);
+    static QString title(const Entry& entry);
 
    private:
     bool m_valid = false;

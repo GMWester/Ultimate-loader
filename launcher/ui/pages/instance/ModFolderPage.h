@@ -81,6 +81,7 @@ class ModFolderPage : public ExternalResourcesPage {
     ModFolderModel* m_model;
     QPointer<ResourceDownload::ResourceDownloadDialog> m_downloadDialog;
     UltimateLoaderScan* m_ultimateLoaderScan = nullptr;
+    QAction* m_tryAgain = nullptr;
 };
 
 class CoreModFolderPage : public ModFolderPage {

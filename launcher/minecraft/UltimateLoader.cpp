@@ -18,6 +18,11 @@
 
 #include "UltimateLoader.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QCoreApplication>
 
 #include <algorithm>
@@ -30,6 +35,7 @@
 namespace UltimateLoader {
 
 const QString g_componentId = "io.github.gmwester.ultimateloader";
+const QString g_leftOutFile = "left-out.json";
 
 QString displayName()
 {
@@ -131,6 +137,49 @@ int distance(const QStringList& gameVersions, const QSet<ModLoaderType>& loaders
         }
     }
     return byGame * loaderSteps + byLoader;
+}
+
+namespace {
+QString leftOutPath(const QString& gameRoot)
+{
+    return FS::PathCombine(gameRoot, "ultimate-loader", g_leftOutFile);
+}
+
+QJsonObject readLeftOut(const QString& gameRoot)
+{
+    QFile file(leftOutPath(gameRoot));
+    return file.open(QFile::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+}  // namespace
+
+QStringList leftOut(const QString& gameRoot)
+{
+    QStringList files;
+    for (const auto& mod : readLeftOut(gameRoot).value("mods").toArray()) {
+        files << mod.toObject().value("file").toString();
+    }
+    return files;
+}
+
+bool tryAgain(const QString& gameRoot, const QStringList& fileNames)
+{
+    auto list = readLeftOut(gameRoot);
+    const auto mods = list.value("mods").toArray();
+    QJsonArray kept;
+    for (const auto& mod : mods) {
+        if (!fileNames.contains(mod.toObject().value("file").toString())) {
+            kept << mod;
+        }
+    }
+    if (kept.size() == mods.size()) {
+        return false;
+    }
+    if (kept.isEmpty()) {
+        return QFile::remove(leftOutPath(gameRoot));
+    }
+    list["mods"] = kept;
+    QSaveFile file(leftOutPath(gameRoot));
+    return file.open(QFile::WriteOnly) && file.write(QJsonDocument(list).toJson()) > 0 && file.commit();
 }
 
 QString agentArgument(const QString& gameVersion, const ModLoaderType base, const QString& baseVersion)

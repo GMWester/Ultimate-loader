@@ -1,116 +1,65 @@
-<p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo-darkmode.svg">
-  <source media="(prefers-color-scheme: light)" srcset="/program_info/org.prismlauncher.PrismLauncher.logo.svg">
-  <img alt="Prism Launcher" src="/program_info/org.prismlauncher.PrismLauncher.logo.svg" width="40%">
-</picture>
-</p>
+# Ultimate Launcher
 
-<p align="center">
-  Prism Launcher is a custom launcher for Minecraft that allows you to easily manage multiple installations of Minecraft at once.<br />
-  <br />This is a <b>fork</b> of the MultiMC Launcher and is <b>not</b> endorsed by it.
-</p>
+A Minecraft launcher for the [Ultimate Loader](../../tree/main), a mod loader that translates mods between loaders and
+game versions. It is a fork of [Prism Launcher](https://prismlauncher.org) and can do everything Prism can. This project
+is not made or supported by Prism's team, so please do not report problems with it to them.
 
-## Installation
+## What is new compared to Prism
 
-- All downloads and instructions for Prism Launcher can be found on our [Website](https://prismlauncher.org/download).
-- Last build status can be found in the [GitHub Actions](https://github.com/PrismLauncher/PrismLauncher/actions) tab (this also includes the pull requests status).
+- **Ultimate Loader as a mod loader.** Pick it when you add an instance, for any Minecraft version. It runs on top of
+  NeoForge, Forge, Fabric or Quilt. The launcher picks the best one for the version, and you can choose another.
+- **Mods for every loader and version.** The download window offers them all. The best build of each mod comes first, and
+  the others say what they were made for and that they will be translated.
+- **What becomes of each mod.** A column in the list of mods says whether a mod runs as is, was translated, lacks parts
+  or was left out. Hover over it for the details.
+- **No dead ends.** When the game cannot start with a translated mod, that mod is left out the next time. "Try Again" in
+  the list of mods gives it another chance.
 
-<p align="center">
-<a href="https://repology.org/project/prismlauncher/versions">
-    <img src="https://repology.org/badge/vertical-allrepos/prismlauncher.svg?columns=3" alt="Packaging status">
-</a>
-</p>
+Not every mod can be translated. Please read what to expect [in the loader's README](../../tree/main).
 
-### Development Builds
+## Get it
 
-Please understand that these builds are not intended for most users. There may be bugs, and other instabilities. You have been warned.
+Open the newest successful run of [Build the launcher](../../actions/workflows/build.yml) and scroll down to
+**Artifacts**. You have to be signed in to GitHub to download them.
 
-There are development builds available through:
+| System | File |
+| --- | --- |
+| Windows 10 and 11 | `UltimateLauncher-Windows`: an installer, and a zip that runs without installing |
+| macOS 13 and later | `UltimateLauncher-macOS` |
+| Linux | `UltimateLauncher-Linux`: an AppImage, and a folder that runs from anywhere |
 
-- [GitHub Actions](https://github.com/PrismLauncher/PrismLauncher/actions) (includes builds from pull requests opened by contributors)
-- [nightly.link](https://prismlauncher.org/nightly) (this will always point only to the latest version of develop)
+The files are not signed, because that takes certificates that cost money. Windows shows a warning the first time (choose
+"More info", then "Run anyway"). On macOS, open the app once with a right click and "Open".
 
-These have debug information in the binaries, so their file sizes are relatively larger.
+To make a release with these files, push a tag:
 
-Prebuilt Development builds are provided for **Linux**, **Windows** and **macOS**.
+```bash
+git tag launcher-0.1.0 prism-launcher && git push origin launcher-0.1.0
+```
 
-On Linux, we also offer our own [Flatpak nightly repository](https://github.com/PrismLauncher/flatpak). Most software centers are able to install it by opening [this link](https://flatpak.prismlauncher.org/prismlauncher-nightly.flatpakref).
+## Signing in
 
-## Community & Support
+Like Prism, this launcher needs a Microsoft account that owns Minecraft. **Signing in does not work in builds without a
+key of their own**, and Prism's key is only for Prism:
 
-Feel free to create a GitHub issue if you find a bug or want to suggest a new feature. We have multiple community spaces where other community members can help you:
+1. Register an application at [entra.microsoft.com](https://entra.microsoft.com) for personal Microsoft accounts, as a
+   public client that allows the device code flow.
+2. Ask Microsoft to let it use Minecraft's services at [aka.ms/mce-reviewappid](https://aka.ms/mce-reviewappid). This
+   can take a while.
+3. Build with `-DLauncher_MSA_CLIENT_ID=<your application id>`, or write it into the launcher's settings under
+   Services.
 
-- **Our Discord server:**
+Until then, "Launch Demo" starts the game's own demo without an account.
 
-[![Prism Launcher Discord server](https://discordapp.com/api/guilds/1031648380885147709/widget.png?style=banner3)](https://prismlauncher.org/discord)
+Mods from CurseForge need a [key from CurseForge](https://console.curseforge.com) as well, entered in the same place.
+Modrinth works without one.
 
-- **Our Matrix space:**
+## Build it yourself
 
-[![Prism Launcher Space](https://img.shields.io/matrix/prismlauncher:matrix.org?style=for-the-badge&label=Matrix%20Space&logo=matrix&color=purple)](https://prismlauncher.org/matrix)
+The same way as Prism: see [Prism's build instructions](https://prismlauncher.org/wiki/development/build-instructions/).
+`UltimateLoader.jar` comes with this branch, see [`libraries/ultimateloader`](libraries/ultimateloader/README.md).
 
-- **Our Subreddit:**
+## License
 
-[![r/PrismLauncher](https://img.shields.io/reddit/subreddit-subscribers/prismlauncher?style=for-the-badge&logo=reddit)](https://prismlauncher.org/reddit)
-
-## Translations
-
-The translation effort for Prism Launcher is hosted on [Weblate](https://hosted.weblate.org/projects/prismlauncher/launcher/) and information about translating Prism Launcher is available at <https://github.com/PrismLauncher/Translations>.
-
-## Building
-
-If you want to build Prism Launcher yourself, check the [build instructions](https://prismlauncher.org/wiki/development/build-instructions).
-
-## Sponsors & Partners
-
-We thank all the wonderful backers over at Open Collective! Support Prism Launcher by [becoming a backer](https://opencollective.com/prismlauncher).
-
-[![OpenCollective Backers](https://opencollective.com/prismlauncher/backers.svg?width=890&limit=1000)](https://opencollective.com/prismlauncher#backers)
-
-Thanks to JetBrains for providing us a few licenses for all their products, as part of their [Open Source program](https://www.jetbrains.com/opensource/).
-
-<a href="https://jb.gg/OpenSource">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://www.jetbrains.com/company/brand/img/logo_jb_dos_4.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg">
-  <img alt="JetBrains logo" src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" width="40%">
-</picture>
-</a>
-
-Thanks to Weblate for hosting our translation efforts.
-
-<a href="https://hosted.weblate.org/engage/prismlauncher/">
-<img src="https://hosted.weblate.org/widgets/prismlauncher/-/open-graph.png" alt="Translation status" width="300" />
-</a>
-
-Thanks to Netlify for providing us their excellent web services, as part of their [Open Source program](https://www.netlify.com/open-source/).
-
-<a href="https://www.netlify.com"> <img src="https://www.netlify.com/v3/img/components/netlify-color-accent.svg" alt="Deploys by Netlify" /> </a>
-
-Thanks to the awesome people over at [MacStadium](https://www.macstadium.com/), for providing M1-Macs for development purposes!
-
-<a href="https://www.macstadium.com"><img src="https://uploads-ssl.webflow.com/5ac3c046c82724970fc60918/5c019d917bba312af7553b49_MacStadium-developerlogo.png" alt="Powered by MacStadium" width="300"></a>
-
-## Forking/Redistributing/Custom builds policy
-
-You are free to fork, redistribute and provide custom builds as long as you follow the terms of the [license](LICENSE) (this is a legal responsibility), and if you made code changes rather than just packaging a custom build, please do the following as a basic courtesy:
-
-- Make it clear that your fork is not Prism Launcher and is not endorsed by or affiliated with the Prism Launcher project (<https://prismlauncher.org>).
-- Go through [CMakeLists.txt](CMakeLists.txt) and change Prism Launcher's API keys to your own or set them to empty strings (`""`) to disable them (this way the program will still compile but the functionality requiring those keys will be disabled).
-
-If you have any questions or want any clarification on the above conditions please make an issue and ask us.
-
-If you are just building Prism Launcher for your distribution, please make sure to set the `Launcher_BUILD_PLATFORM` to a slug representing your distribution. Examples are `archlinux`, `fedora` and `nixpkgs`.
-
-Note that if you build this software without removing the provided API keys in [CMakeLists.txt](CMakeLists.txt) you are accepting the following terms and conditions:
-
-- [Microsoft Identity Platform Terms of Use](https://docs.microsoft.com/en-us/legal/microsoft-identity-platform/terms-of-use)
-- [CurseForge 3rd Party API Terms and Conditions](https://support.curseforge.com/en/support/solutions/articles/9000207405-curse-forge-3rd-party-api-terms-and-conditions)
-
-If you do not agree with these terms and conditions, then remove the associated API keys from the [CMakeLists.txt](CMakeLists.txt) file by setting them to an empty string (`""`).
-
-## License [![https://github.com/PrismLauncher/PrismLauncher/blob/develop/LICENSE](https://img.shields.io/github/license/PrismLauncher/PrismLauncher?label=License&logo=gnu&color=C4282D)](LICENSE)
-
-All launcher code is available under the GPL-3.0-only license.
-
-The logo and related assets are under the CC BY-SA 4.0 license.
+GPL-3.0-only, like Prism Launcher, with parts under other licenses. See [COPYING.md](COPYING.md). Prism's own logo and
+name are not used here.

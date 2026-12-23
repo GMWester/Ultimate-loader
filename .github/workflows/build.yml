@@ -1,180 +1,155 @@
-name: Build
+# Builds the launcher for Windows, macOS and Linux. The files are attached to each run under "Artifacts".
+# Pushing a tag such as launcher-0.1.0 also makes a release out of them.
+name: Build the launcher
+
+on:
+  push:
+    branches: [prism-launcher]
+    tags: ['launcher-*']
+    paths-ignore: ['**.md']
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-on:
-  merge_group:
-    types: [checks_requested]
-  pull_request:
-  workflow_call:
-    inputs:
-      build-type:
-        description: Type of build (Debug or Release)
-        type: string
-        default: Debug
-      environment:
-        description: Deployment environment to run under
-        type: string
-  workflow_dispatch:
-    inputs:
-      build-type:
-        description: Type of build (Debug or Release)
-        type: string
-        default: Debug
+permissions:
+  contents: read
 
-permissions: {}
+env:
+  BUILD_TYPE: Release
 
 jobs:
   build:
-    name: Build (${{ matrix.artifact-name }})
-
-    environment: ${{ inputs.environment || '' }}
-
-    permissions:
-      contents: read
-      # Required for Azure Trusted Signing
-      id-token: write
-      # Required for vcpkg binary cache
-      packages: write
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            artifact-name: Linux
-            qt-version: 6.11.2
-
-          - os: ubuntu-24.04-arm
-            artifact-name: Linux-aarch64
-            qt-version: 6.11.2
-
-          - os: windows-2022
-            artifact-name: Windows-MinGW-w64
-            msystem: CLANG64
-            vcvars-arch: amd64_x86
-            qt-version: 6.11.2
-
-          - os: windows-2022
-            artifact-name: Windows-MSVC
-            # TODO(@getchoo): This is the default in setup-dependencies/windows. Why isn't it working?!?!
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-2022
             vcvars-arch: amd64
-            qt-version: 6.11.2
-
-          - os: windows-11-arm
-            artifact-name: Windows-MSVC-arm64
-            vcvars-arch: arm64
-            qt-version: 6.11.2
-
-          - os: macos-26
-            artifact-name: macOS
-            macosx-deployment-target: 13.0
-            qt-version: 6.11.2
-
-    runs-on: ${{ matrix.os }}
+          - name: macOS
+            os: macos-26
 
     defaults:
       run:
-        shell: ${{ matrix.msystem != '' && 'msys2 {0}' || 'bash' }}
+        shell: bash
 
     env:
-      ARTIFACT_NAME: ${{ matrix.artifact-name }}-Qt6
-      BUILD_PLATFORM: official
-      BUILD_TYPE: ${{ inputs.build-type || 'Debug' }}
-      CMAKE_PRESET: ci
-
+      ARTIFACT_NAME: ${{ matrix.name }}-Qt6
+      BUILD_PLATFORM: UltimateLauncher
       CMAKE_OSX_ARCHITECTURES: x86_64;arm64
-      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macosx-deployment-target }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.name == 'macOS' && '13.0' || '' }}
 
     steps:
-      ##
-      # SETUP
-      ##
-
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
-          submodules: true
+          persist-credentials: false
 
-      - name: Setup dependencies
-        id: setup-dependencies
-        uses: $/.github/actions/setup-dependencies
+      - name: Get vcpkg, in the version this tree was made with
+        run: |
+          baseline=$(grep -oE '"baseline": "[0-9a-f]+"' vcpkg-configuration.json | grep -oE '[0-9a-f]{40}')
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg cmake/vcpkg
+          git -C cmake/vcpkg checkout --quiet "$baseline"
+
+      - name: Set up compilers and Qt
+        uses: ./.github/actions/setup-dependencies
         with:
           build-type: ${{ env.BUILD_TYPE }}
-          artifact-name: ${{ matrix.artifact-name }}
-          msystem: ${{ matrix.msystem }}
+          artifact-name: ${{ matrix.name }}
           vcvars-arch: ${{ matrix.vcvars-arch }}
-          qt-version: ${{ matrix.qt-version }}
+          qt-version: 6.11.2
 
-      ##
-      # BUILD
-      ##
-
-      - name: Configure project
+      - name: Configure
         run: |
-          cmake --preset "$CMAKE_PRESET" -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
+          cmake --preset ci -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" -D Launcher_WARNING_AS_ERROR=OFF
 
-      - name: Run build
-        run: |
-          cmake --build --preset "$CMAKE_PRESET" --config "$BUILD_TYPE"
+      - name: Build
+        run: cmake --build --preset ci --config "$BUILD_TYPE"
 
-      - name: Run tests
-        env:
-          MSYS2_PATH_TYPE: inherit
-        run: |
-          ctest --preset "$CMAKE_PRESET" --build-config "$BUILD_TYPE"
-
-      ##
-      # PACKAGE
-      ##
-
-      - name: Get short version
-        id: short-version
-        shell: bash
-        run: |
-          echo "version=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test
+        run: ctest --preset ci --build-config "$BUILD_TYPE"
 
       - name: Package (Linux)
-        if: ${{ runner.os == 'Linux' }}
-        uses: $/.github/actions/package/linux
-        with:
-          version: ${{ steps.short-version.outputs.version }}
-          build-type: ${{ steps.setup-dependencies.outputs.build-type }}
-          artifact-name: ${{ matrix.artifact-name }}
-          qt-version: ${{ steps.setup-dependencies.outputs.qt-version }}
+        if: runner.os == 'Linux'
+        run: |
+          app=io.github.gmwester.UltimateLauncher
+          rm -rf "$QT_PLUGIN_PATH"/{printsupport,sqldrivers,help,designer,qmltooling,qmlls,qmllint} "$QT_PLUGIN_PATH"/platformthemes/libqgtk3.so
+          collect() {
+            sharun lib4bin --hard-links --with-hooks --dst-dir "$1" "$1"/bin/* "$QT_PLUGIN_PATH"/*/*.so "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libssl.so.3"
+            find "$1" -name '*gamemode*' -exec rm {} +
+          }
+          mkdir -p out
 
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-          gpg-private-key-id: ${{ secrets.GPG_PRIVATE_KEY_ID }}
+          cmake --install build --config "$BUILD_TYPE" --prefix portable
+          cmake --install build --config "$BUILD_TYPE" --prefix portable --component portable
+          collect portable
+          (cd portable && find . \( -type f -o -type l \) | sed 's|^\./||' > manifest.txt && tar -czf ../out/UltimateLauncher-Linux-x86_64-portable.tar.gz *)
 
-      - name: Package (macOS)
-        if: ${{ runner.os == 'macOS' }}
-        uses: $/.github/actions/package/macos
-        with:
-          version: ${{ steps.short-version.outputs.version }}
-          build-type: ${{ steps.setup-dependencies.outputs.build-type }}
-          artifact-name: ${{ matrix.artifact-name }}
-
-          apple-codesign-cert: ${{ secrets.APPLE_CODESIGN_CERT }}
-          apple-codesign-password: ${{ secrets.APPLE_CODESIGN_PASSWORD }}
-          apple-codesign-id: ${{ secrets.APPLE_CODESIGN_ID }}
-          apple-notarize-apple-id: ${{ secrets.APPLE_NOTARIZE_APPLE_ID }}
-          apple-notarize-team-id: ${{ secrets.APPLE_NOTARIZE_TEAM_ID }}
-          apple-notarize-password: ${{ secrets.APPLE_NOTARIZE_PASSWORD }}
-          sparkle-ed25519-key: ${{ secrets.SPARKLE_ED25519_KEY }}
+          cmake --install build --config "$BUILD_TYPE" --prefix appdir
+          collect appdir
+          echo "QT_QPA_PLATFORMTHEME=xdgdesktopportal" >> appdir/.env
+          ln -s "$app.metainfo.xml" "appdir/share/metainfo/$app.appdata.xml"
+          ln -s "share/applications/$app.desktop" appdir
+          ln -s "share/icons/hicolor/256x256/apps/$app.png" appdir
+          mv appdir/{sharun,AppRun}
+          VERSION=$(git rev-parse --short HEAD) mkappimage appdir out/UltimateLauncher-Linux-x86_64.AppImage
 
       - name: Package (Windows)
-        if: ${{ runner.os == 'Windows' }}
-        uses: $/.github/actions/package/windows
-        env:
-          CI_HAS_ACCESS_TO_AZURE: ${{ vars.CI_HAS_ACCESS_TO_AZURE || '' }}
-        with:
-          version: ${{ steps.short-version.outputs.version }}
-          build-type: ${{ steps.setup-dependencies.outputs.build-type }}
-          artifact-name: ${{ matrix.artifact-name }}
-          msystem: ${{ matrix.msystem }}
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --install build --config $env:BUILD_TYPE
+          Get-ChildItem install -Recurse | ForEach-Object { $_.FullName.Substring((Resolve-Path install).Path.Length + 1) } | Out-File install/manifest.txt
+          Copy-Item -Recurse install portable
+          cmake --install build --config $env:BUILD_TYPE --prefix portable --component portable
+          New-Item -ItemType Directory out
+          Compress-Archive portable/* out/UltimateLauncher-Windows-x64-portable.zip
 
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          New-Item -ItemType Directory NSISPlugins
+          Invoke-WebRequest https://github.com/negrutiu/nsis-nscurl/releases/download/v24.9.26.122/NScurl.zip -OutFile NSISPlugins\NScurl.zip
+          if ((Get-FileHash NSISPlugins\NScurl.zip -Algorithm Sha256).Hash -ne 'AEE6C4BE3CB6455858E9C1EE4B3AFE0DB9960FA03FE99CCDEDC28390D57CCBB0') { throw 'NScurl.zip is not the file it should be' }
+          Expand-Archive NSISPlugins\NScurl.zip NSISPlugins\NScurl
+          Push-Location install
+          makensis -NOCD "$env:GITHUB_WORKSPACE/build/program_info/win_install.nsi"
+          Pop-Location
+          Move-Item UltimateLauncher-Setup.exe out/UltimateLauncher-Windows-x64-Setup.exe
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          cmake --install build --config "$BUILD_TYPE"
+          cd install
+          chmod +x UltimateLauncher.app/Contents/MacOS/ultimatelauncher
+          codesign --sign - --deep --force --entitlements ../program_info/AdhocSignedApp.entitlements --options runtime UltimateLauncher.app/Contents/MacOS/ultimatelauncher
+          mv UltimateLauncher.app "Ultimate Launcher.app"
+          ditto -c -k --sequesterRsrc --keepParent "Ultimate Launcher.app" ../out/UltimateLauncher-macOS.zip
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: UltimateLauncher-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/launcher-')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make a release out of the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Ultimate Launcher ${GITHUB_REF_NAME#launcher-}" --generate-notes

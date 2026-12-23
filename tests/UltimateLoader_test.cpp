@@ -16,6 +16,9 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
 #include <QTest>
 
 #include <minecraft/UltimateLoader.h>
@@ -131,6 +134,37 @@ class UltimateLoaderTest : public QObject {
         // A start on another game or loader says nothing about this one.
         const auto other = forecast.updatedBy(UltimateLoaderReport::parse(QByteArray(last).replace("21.1.1", "21.1.2")));
         QVERIFY(other.find("a.jar", 1)->status == UltimateLoaderReport::Status::Translated);
+    }
+
+    void aTranslationThatHasNotHappenedIsOnlyAnnounced()
+    {
+        const QByteArray json = R"({"format":1,"forecast":true,"mods":[{"file":"a.jar","size":1,"status":"translated","notes":[]},{"file":"b.jar","size":1,"status":"native","notes":[]}]})";
+        const auto forecast = UltimateLoaderReport::parse(json);
+        const auto done = UltimateLoaderReport::parse(QByteArray(json).replace("true", "false"));
+        QVERIFY(UltimateLoaderReport::title(*forecast.find("a.jar", 1)) != UltimateLoaderReport::title(*done.find("a.jar", 1)));
+        QCOMPARE(UltimateLoaderReport::title(*forecast.find("b.jar", 1)), UltimateLoaderReport::title(*done.find("b.jar", 1)));
+    }
+
+    void modsLeftOutAfterACrashCanBeTriedAgain()
+    {
+        QTemporaryDir game;
+        QVERIFY(QDir(game.path()).mkpath("ultimate-loader"));
+        QFile file(game.filePath("ultimate-loader/left-out.json"));
+        QVERIFY(file.open(QFile::WriteOnly));
+        file.write(R"({"help":"x","mods":[{"file":"a.jar","why":"It crashed.","key":"1"},{"file":"b.jar","why":"","key":"2"}]})");
+        file.close();
+        QCOMPARE(UltimateLoader::leftOut(game.path()), (QStringList{ "a.jar", "b.jar" }));
+        QVERIFY(!UltimateLoader::tryAgain(game.path(), { "c.jar" }));
+        QVERIFY(UltimateLoader::tryAgain(game.path(), { "a.jar" }));
+        QCOMPARE(UltimateLoader::leftOut(game.path()), QStringList{ "b.jar" });
+        QVERIFY(UltimateLoader::tryAgain(game.path(), { "b.jar" }));
+        QVERIFY(!file.exists());
+        QVERIFY(UltimateLoader::leftOut(game.path()).isEmpty());
+
+        // The last start says it was left out. That is over once the player wants it tried again.
+        const auto forecast = UltimateLoaderReport::parse(R"({"format":1,"forecast":true,"mods":[{"file":"a.jar","size":1,"status":"translated","notes":[]}]})");
+        const auto last = UltimateLoaderReport::parse(R"({"format":1,"mods":[{"file":"a.jar","size":1,"status":"skipped","notes":["It crashed. Delete it from ultimate-loader/left-out.json."]}]})");
+        QVERIFY(forecast.updatedBy(last).find("a.jar", 1)->status == UltimateLoaderReport::Status::Translated);
     }
 
     void unreadableReportsAreNotReports()

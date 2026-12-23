@@ -17,6 +17,7 @@
  */
 
 #include "UltimateLoaderReport.h"
+#include "minecraft/UltimateLoader.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -78,7 +79,8 @@ UltimateLoaderReport UltimateLoaderReport::parse(const QByteArray& json)
                                 Entry{ .size = mod.value("size").toInteger(),
                                        .madeFor = (mod.value("loader").toString() + ' ' + mod.value("madeFor").toString()).trimmed(),
                                        .status = *status,
-                                       .notes = strings(mod.value("notes")) });
+                                       .notes = strings(mod.value("notes")),
+                                       .happened = !root.value("forecast").toBool() });
     }
     return report;
 }
@@ -90,7 +92,11 @@ UltimateLoaderReport UltimateLoaderReport::updatedBy(const UltimateLoaderReport&
         return result;
     }
     for (auto it = result.m_entries.begin(); it != result.m_entries.end(); ++it) {
-        if (const auto* before = earlier.find(it.key(), it->size)) {
+        const auto* before = earlier.find(it.key(), it->size);
+        // A mod that was left out after a crash gets another chance as soon as the player asks for it.
+        const bool pardoned = before != nullptr && before->status == Status::Skipped && it->status != Status::Skipped &&
+                              before->notes.join(QString()).contains(UltimateLoader::g_leftOutFile);
+        if (before != nullptr && !pardoned) {
             *it = *before;
         }
     }
@@ -103,9 +109,12 @@ const UltimateLoaderReport::Entry* UltimateLoaderReport::find(const QString& fil
     return it == m_entries.constEnd() || it->size != size ? nullptr : &*it;
 }
 
-QString UltimateLoaderReport::title(const Status status)
+QString UltimateLoaderReport::title(const Entry& entry)
 {
-    switch (status) {
+    if (!entry.happened && (entry.status == Status::Translated || entry.status == Status::Partial)) {
+        return QCoreApplication::translate("UltimateLoaderReport", "Will be translated");
+    }
+    switch (entry.status) {
         case Status::Native:
             return QCoreApplication::translate("UltimateLoaderReport", "Runs as is");
         case Status::Translated:

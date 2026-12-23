@@ -130,6 +130,19 @@ ModFolderPage::ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWi
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
 
+    m_tryAgain = new QAction(tr("Try Again"), this);
+    m_tryAgain->setToolTip(tr("Have mods translated again that were left out because the game could not start with them"));
+    m_ui->actionsToolbar->insertActionAfter(m_ui->actionUnlockUpdates, m_tryAgain);
+    connect(m_tryAgain, &QAction::triggered, this, [this] {
+        QStringList files;
+        for (auto* mod : m_model->selectedMods(m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes())) {
+            files << mod->fileinfo().fileName();
+        }
+        UltimateLoader::tryAgain(m_instance->gameRoot(), files.isEmpty() ? UltimateLoader::leftOut(m_instance->gameRoot()) : files);
+        m_tryAgain->setVisible(!UltimateLoader::leftOut(m_instance->gameRoot()).isEmpty());
+        m_ultimateLoaderScan->start();
+    });
+
     // What becomes of a mod matters more than most of what the list shows, so it goes next to the name.
     auto* header = m_ui->treeView->header();
     header->moveSection(header->visualIndex(ModFolderModel::UltimateLoaderColumn), header->visualIndex(ModFolderModel::NameColumn) + 1);
@@ -143,6 +156,7 @@ void ModFolderPage::openedImpl()
     ExternalResourcesPage::openedImpl();
     const bool used = id() == "mods" && UltimateLoader::isInstalled(*m_instance->getPackProfile());
     m_ui->treeView->setColumnHidden(ModFolderModel::UltimateLoaderColumn, !used);
+    m_tryAgain->setVisible(used && !UltimateLoader::leftOut(m_instance->gameRoot()).isEmpty());
     if (used) {
         m_ultimateLoaderScan->start();
     }

@@ -57,6 +57,15 @@ QList<ModLoaderType> usableLoaders(ModLoaderType base);
 /// How far a build of a mod is from what an instance runs. 0 is one that was made for it, and less is better.
 int distance(const QStringList& gameVersions, const QSet<ModLoaderType>& loaders, const QString& game, ModLoaderType base);
 
+/// Where the loader notes down the mods a game could not start with, below its folder.
+extern const QString g_leftOutFile;
+
+/// The files of mods that are left out since a crash.
+QStringList leftOut(const QString& gameRoot);
+
+/// Takes mods off that list, so that the next start tries them again. Returns whether one of them was on it.
+bool tryAgain(const QString& gameRoot, const QStringList& fileNames);
+
 /// What the loader is told about the game that is starting.
 QString agentArgument(const QString& gameVersion, ModLoaderType base, const QString& baseVersion);
 

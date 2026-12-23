@@ -195,6 +195,11 @@ void LauncherPartLaunch::on_state(LoggedProcess::State state)
             // if the exit code wasn't 0, report this as a crash
             auto exitCode = m_process.exitCode();
             if (exitCode != 0) {
+                if (UltimateLoader::isInstalled(*static_cast<MinecraftInstance*>(instance)->getPackProfile())) {
+                    emit logLine(tr("If a translated mod kept the game from starting, Ultimate Loader leaves it out from now on. Start the "
+                                    "game again to find out."),
+                                 MessageLevel::Launcher);
+                }
                 emitFailed("Game crashed.");
                 return;
             }

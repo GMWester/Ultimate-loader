@@ -122,7 +122,7 @@ QVariant ModFolderModel::data(const QModelIndex& index, int role) const
                 }
                 case UltimateLoaderColumn: {
                     const auto* entry = m_ultimateLoaderReport.find(at(row).fileinfo().fileName(), at(row).fileinfo().size());
-                    return entry != nullptr ? UltimateLoaderReport::title(entry->status) : QString();
+                    return entry != nullptr ? UltimateLoaderReport::title(*entry) : QString();
                 }
                 default:
                     break;
@@ -162,8 +162,8 @@ QVariant ModFolderModel::data(const QModelIndex& index, int role) const
         case Qt::DecorationRole:
             if (column == UltimateLoaderColumn) {
                 const auto* entry = m_ultimateLoaderReport.find(at(row).fileinfo().fileName(), at(row).fileinfo().size());
-                if (entry == nullptr) {
-                    return {};
+                if (entry == nullptr || (!entry->happened && entry->status == UltimateLoaderReport::Status::Translated)) {
+                    return {};  // nobody knows yet
                 }
                 switch (entry->status) {
                     case UltimateLoaderReport::Status::Partial:
