@@ -342,7 +342,9 @@ public final class ModReader {
         String configs = manifest.get("MixinConfigs");
         if (configs == null) return;
         for (String config : configs.split(",")) {
-            if (!config.trim().isEmpty()) mod.mixins.add(new MixinFile(config.trim(), "*"));
+            // Forge has two places for them, and some mods use both.
+            boolean known = mod.mixins.stream().anyMatch(mixin -> mixin.file.equals(config.trim()));
+            if (!config.trim().isEmpty() && !known) mod.mixins.add(new MixinFile(config.trim(), "*"));
         }
     }
 

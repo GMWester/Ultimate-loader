@@ -272,6 +272,16 @@ public final class ClassRewriter extends Remapper {
         return rules != null && rules.cls(name) != null && (rules.isForced(name) || names.cls(name) == null || isLostLibrary(name, names.cls(name)));
     }
 
+    private boolean namesReplaced(String desc) {
+        List<Type> types = new ArrayList<>(java.util.Arrays.asList(Type.getArgumentTypes(desc)));
+        types.add(Type.getReturnType(desc));
+        for (Type type : types) {
+            Type plain = type.getSort() == Type.ARRAY ? type.getElementType() : type;
+            if (plain.getSort() == Type.OBJECT && isReplaced(plain.getInternalName())) return true;
+        }
+        return false;
+    }
+
     private Target method(String from, String method, String desc) {
         Target there = names.method(from, method, desc);
         return (there == null || there.owner.equals(from) || rules != null && rules.isForced(from)) && isReplaced(from) ? new Target(map(from), method, mapMethodDesc(desc)) : there;
@@ -411,6 +421,8 @@ public final class ClassRewriter extends Remapper {
         private String newSuper;
         private boolean itf;
         private final Set<String> declared = new HashSet<>();
+        /** Those of them whose shape names a class that is another one now. */
+        private final Set<String> bent = new HashSet<>();
         private final List<String[]> forwards = new ArrayList<>();
         /** A rule, and the name and shape of the method of the mod it is for. */
         private final List<Object[]> successors = new ArrayList<>();
@@ -473,7 +485,14 @@ public final class ClassRewriter extends Remapper {
             String newName = above == null || above == GONE ? method : above.name;
             newName = renamed.getOrDefault(name + "." + method + desc, newName);
             String newDesc = mapMethodDesc(desc);
-            declared.add(newName + newDesc);
+            boolean isBent = method.charAt(0) != '<' && namesReplaced(desc);
+            if (!declared.add(newName + newDesc)) {
+                // Two classes the mod had a method for each are one class now, and so are the methods. The one written for that class stays.
+                if (isBent || !bent.remove(newName + newDesc)) return null;
+                String same = newName + newDesc;
+                node.methods.removeIf(m -> same.equals(m.name + m.desc));
+            }
+            if (isBent) bent.add(newName + newDesc);
             if (above != null && above != GONE) {
                 if (!above.desc.equals(newDesc)) forwards.add(new String[] {newName, newDesc, above.desc});
                 MemberInfo there = wide.method(above.owner, above.name, above.desc);
@@ -1015,6 +1034,10 @@ public final class ClassRewriter extends Remapper {
             if (GameIndex.isJavas(from)) return new Call(opcode, there, method, newDesc, isInterface, false);
             notes.used();
             map(from);
+            if (opcode != INVOKESPECIAL && rules != null && rules.isAlways(from, method, desc)) {
+                Call instead = instead(isStatic, there, from, method, desc, newDesc);
+                if (instead != null) return instead;
+            }
             if (standIns.covers(from)) {
                 Call instead = opcode == INVOKESPECIAL ? null : instead(isStatic, there, from, method, desc, newDesc);
                 if (instead != null) return instead;

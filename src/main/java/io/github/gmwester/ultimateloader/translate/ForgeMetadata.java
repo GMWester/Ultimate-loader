@@ -60,7 +60,10 @@ final class ForgeMetadata {
                 if (named) put(text, "type", "optional");
                 else put(text, "mandatory", false);
                 put(text, "versionRange", "[0,)");
-                put(text, "ordering", depend.get("ordering") == null || depend.get("ordering").equals("NONE") ? "AFTER" : depend.get("ordering"));
+                // What a mod needs comes first. For the rest its own words count, or two mods could wait for each other.
+                boolean unsaid = depend.get("ordering") == null || depend.get("ordering").equals("NONE");
+                boolean needed = Boolean.TRUE.equals(depend.get("mandatory")) || "required".equals(depend.get("type"));
+                put(text, "ordering", !unsaid ? depend.get("ordering") : needed ? "AFTER" : "NONE");
                 put(text, "side", depend.get("side") == null ? "BOTH" : depend.get("side"));
             }
         }

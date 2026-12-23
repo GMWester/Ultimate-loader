@@ -19,6 +19,7 @@ net/minecraftforge/common/ForgeHooks net/neoforged/neoforge/common/CommonHooks
 net/minecraftforge/common/ForgeMod net/neoforged/neoforge/common/NeoForgeMod
 net/minecraftforge/common/ToolAction net/neoforged/neoforge/common/ItemAbility
 net/minecraftforge/common/ToolActions net/neoforged/neoforge/common/ItemAbilities
+net/minecraftforge/fluids/ForgeFlowingFluid net/neoforged/neoforge/fluids/BaseFlowingFluid
 net/minecraftforge/common/ForgeSpawnEggItem net/neoforged/neoforge/common/DeferredSpawnEggItem
 net/minecraftforge/common/extensions/IForgeItem net/neoforged/neoforge/common/extensions/IItemExtension
 net/minecraftforge/common/extensions/IForgeItemStack net/neoforged/neoforge/common/extensions/IItemStackExtension

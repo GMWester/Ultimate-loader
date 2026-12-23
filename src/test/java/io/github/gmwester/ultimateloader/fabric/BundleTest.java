@@ -185,4 +185,14 @@ class BundleTest {
         byte[] plain = compile("package a; public class B { }").get("a/B");
         assertSame(plain, OtherSide.remove(plain, Side.SERVER));
     }
+
+    /** Java looks at all methods of a class before it runs the first, and stops when one names a class that is not there. */
+    @Test
+    void whatOnlyTheOtherSideUsedGoesAlong() {
+        byte[] content = compile("package a; import net.fabricmc.api.*; import java.util.function.*; public class A { @Environment(EnvType.CLIENT) public Object c() { Supplier<Object> s = () -> { Supplier<Object> t = () -> 1; return t.get(); }; return own(s) + both(); }"
+                + " public Object s() { Supplier<Object> s = () -> 2; return s.get() + both(); } private static String own(Supplier<Object> s) { return \"\" + s.get(); } private static String both() { return \"\"; } }").get("a/A");
+        io.github.gmwester.ultimateloader.game.ClassInfo left = io.github.gmwester.ultimateloader.game.ClassInfo.read(OtherSide.remove(content, Side.SERVER));
+        List<String> names = left.methods.values().stream().map(m -> m.name.replaceAll("lambda\\$(\\w+)\\$.*", "lambda $1")).sorted().collect(java.util.stream.Collectors.toList());
+        assertEquals("[<init>, both, lambda s, s]", names.toString());
+    }
 }

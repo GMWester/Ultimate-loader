@@ -102,6 +102,7 @@ public final class Rules {
     }
 
     private final Set<String> skipped = new java.util.HashSet<>();
+    private final Set<String> always = new java.util.HashSet<>();
 
     private Rules() {}
 
@@ -183,6 +184,8 @@ public final class Rules {
                 rules.override(parts[0].trim(), parts[1].split(" with "), before, after, number);
                 continue;
             }
+            boolean anyway = rule.startsWith("always ");
+            if (anyway) rule = rule.substring(7).trim();
             boolean both = rule.contains("<->");
             String[] sides = rule.split(both ? "<->" : "->");
             if (sides.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
@@ -198,7 +201,7 @@ public final class Rules {
                 String to = turn == 0 ? sides[1].trim() : left;
                 for (String one : from.split("\\|")) {
                     if (cls) rules.cls(one.trim(), to, always, old, now, oldShort, toOld, newNames, newShort, toNew);
-                    else rules.member(one.trim(), to, before, after, number);
+                    else rules.member(one.trim(), to, before, after, anyway, number);
                 }
             }
         }
@@ -347,7 +350,7 @@ public final class Rules {
         return guarded.contains(owner + "." + name + desc);
     }
 
-    private void member(String from, String to, Side old, Side now, int number) {
+    private void member(String from, String to, Side old, Side now, boolean anyway, int number) {
         List<Use> uses = new ArrayList<>();
         for (String option : to.split("\\|")) {
             if (option.trim().equals("nothing")) uses.add(NOTHING);
@@ -357,7 +360,13 @@ public final class Rules {
         if (uses.isEmpty()) return;
         for (Use left : resolve(from, old, number)) {
             members.computeIfAbsent(left.owner + "." + left.name + left.desc, k -> new ArrayList<>()).addAll(uses);
+            if (anyway) always.add(left.owner + "." + left.name + left.desc);
         }
+    }
+
+    /** Whether the rules for a method hold although the host has it. */
+    boolean isAlways(String owner, String name, String desc) {
+        return always.contains(owner + "." + name + desc);
     }
 
     /** Every member a side of a rule stands for, in the names of its game's user. Empty when there is none. */

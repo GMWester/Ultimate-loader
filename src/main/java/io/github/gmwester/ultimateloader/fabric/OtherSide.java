@@ -2,17 +2,25 @@ package io.github.gmwester.ultimateloader.fabric;
 
 import io.github.gmwester.ultimateloader.host.Side;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 
 /**
  * Loaders leave out parts of a mod that are marked as being for the other side. Forge knows nothing of
@@ -34,6 +42,7 @@ public final class OtherSide {
         Set<String> members = new HashSet<>();
         reader.accept(new Finder(other, interfaces, members), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         if (interfaces.isEmpty() && members.isEmpty()) return content;
+        if (!members.isEmpty()) alone(reader, members);
         ClassWriter writer = new ClassWriter(0);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
@@ -56,6 +65,36 @@ public final class OtherSide {
             }
         }, 0);
         return writer.toByteArray();
+    }
+
+    /** Adds the class's own methods that nobody can call once the others are gone. */
+    private static void alone(ClassReader reader, Set<String> gone) {
+        ClassNode node = new ClassNode();
+        reader.accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        Map<String, Set<String>> calls = new HashMap<>();
+        for (MethodNode method : node.methods) {
+            Set<String> called = new HashSet<>();
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.equals(node.name)) {
+                    called.add(((MethodInsnNode) insn).name + ((MethodInsnNode) insn).desc);
+                } else if (insn instanceof InvokeDynamicInsnNode) {
+                    for (Object argument : ((InvokeDynamicInsnNode) insn).bsmArgs) {
+                        if (argument instanceof Handle && ((Handle) argument).getOwner().equals(node.name)) called.add(((Handle) argument).getName() + ((Handle) argument).getDesc());
+                    }
+                }
+            }
+            calls.put(method.name + method.desc, called);
+        }
+        for (boolean again = true; again; ) {
+            again = false;
+            Set<String> left = new HashSet<>();
+            Set<String> before = new HashSet<>();
+            for (Map.Entry<String, Set<String>> method : calls.entrySet()) (gone.contains(method.getKey()) ? before : left).addAll(method.getValue());
+            for (MethodNode method : node.methods) {
+                String key = method.name + method.desc;
+                if ((method.access & Opcodes.ACC_PRIVATE) != 0 && before.contains(key) && !left.contains(key)) again |= gone.add(key);
+            }
+        }
     }
 
     private static final class Finder extends ClassVisitor {

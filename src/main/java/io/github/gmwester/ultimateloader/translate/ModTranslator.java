@@ -136,7 +136,7 @@ public final class ModTranslator {
         try (OutputStream stream = Files.newOutputStream(out); ZipOutputStream zip = new ZipOutputStream(stream)) {
             zip.setLevel(1);
             for (Map.Entry<String, byte[]> entry : lowered.entrySet()) {
-                put(zip, entry.getKey() + ".class", mod.loader.isForgeLike() ? io.github.gmwester.ultimateloader.fabric.OtherSide.remove(entry.getValue(), host.side) : entry.getValue());
+                put(zip, entry.getKey() + ".class", io.github.gmwester.ultimateloader.fabric.OtherSide.remove(entry.getValue(), host.side));
             }
             for (Map.Entry<String, byte[]> entry : others.entrySet()) put(zip, entry.getKey(), entry.getValue());
         }

@@ -70,6 +70,16 @@ class RulesTest {
     }
 
     @Test
+    void methodsThatBecomeTheSameAreOne() throws Exception {
+        String[] before = {"package g; public class Mine { }", "package g; public class Theirs { }"};
+        String[] after = {"package g; public class Theirs { }"};
+        for (String order : new String[] {"public static String of(g.Mine m) { return \"mine\"; } public static String of(g.Theirs t) { return \"theirs\"; }",
+                "public static String of(g.Theirs t) { return \"theirs\"; } public static String of(g.Mine m) { return \"mine\"; }"}) {
+            assertEquals("theirs theirs", play(before, after, "class Mine -> Theirs\n", "public class Mod { " + order + " public static Object run() { return of(new g.Mine()) + ' ' + of(new g.Theirs()); } }"));
+        }
+    }
+
+    @Test
     void classesThatWereFoldedIntoOthers() throws Exception {
         assertEquals("lit x!", play(new String[] {"package g; public class Text { public String s() { return \"\"; } }",
                         "package g; public class Literal extends Text { final String t; public Literal(String t) { this.t = t; } public String s() { return t; } public Literal loud() { return this; } }"},

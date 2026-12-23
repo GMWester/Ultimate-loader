@@ -13,6 +13,7 @@
 #   shims/X.y(types)      a helper from src/shims. It counts as existing where all it calls exists
 #   convert A -> B: C     how a value of one type becomes another
 #   default A -> B        what to give where the game wants an A, the mod has none and the game did not hand one over
+#   always OLD -> NEW     use NEW even where OLD exists, because it does something else there. For methods
 #   guard A.b(types)      the game may turn this call down with an exception. The mod goes on without
 #   override A <- B       the game calls B now where mods have written A. "with" adds values that A wants and B lacks
 #   implement A -> B      a new duty of a class that mods know nothing about, and what does it for them
@@ -222,6 +223,25 @@ Registry.getTag(TagKey) -> Registry.get(TagKey)
 class FastColor$ARGB32 -> ARGB
 class FastColor -> ARGB
 class DirectionProperty -> EnumProperty
+
+# Block properties have to be the very same object since 1.21, where being alike was enough before.
+always BooleanProperty.create(String) -> shims/Props.yesNo(String)
+always IntegerProperty.create(String, int, int) -> shims/Props.number(String, int, int)
+always EnumProperty.create(String, Class) -> shims/Props.choice(String, Class)
+always EnumProperty.create(String, Class, Predicate) -> shims/Props.choice(String, Class, Predicate)
+always EnumProperty.create(String, Class, Enum[]) -> shims/Props.choice(String, Class, Enum[])
+always EnumProperty.create(String, Class, Collection) -> shims/Props.choice(String, Class, Collection) | shims/Props.listed(String, Class, Collection)
+always EnumProperty.create(String, Class, List) -> shims/Props.listed(String, Class, Collection)
+always DirectionProperty.create(String) -> shims/Props.direction(String) | shims/Props.facing(String)
+always DirectionProperty.create(String, Predicate) -> shims/Props.direction(String, Predicate) | shims/Props.facing(String, Predicate)
+always DirectionProperty.create(String, Direction[]) -> shims/Props.direction(String, Direction[]) | shims/Props.facing(String, Direction[])
+always DirectionProperty.create(String, Collection) -> shims/Props.direction(String, Collection) | shims/Props.facing(String, Collection)
+
+# Registries: for what is no longer made by code, and for mods that come late.
+default net/minecraft/core/Registry -> shims/Registers.gone()
+always Registry.register(Registry, String, Object) -> shims/Registers.register(Registry, String, Object)
+always Registry.register(Registry, ResourceLocation, Object) -> shims/Registers.register(Registry, ResourceLocation, Object)
+always Registry.register(Registry, ResourceKey, Object) -> shims/Registers.register(Registry, ResourceKey, Object)
 
 # ---------------------------------------------------------------- 1.21.5: data tags
 CompoundTag.contains(String, int) -> shims/Nbt.contains
@@ -710,6 +730,38 @@ ForgeRegistries.CHUNK_STATUS -> BuiltInRegistries.CHUNK_STATUS
 ForgeRegistries.BLOCK_STATE_PROVIDER_TYPES -> BuiltInRegistries.BLOCKSTATE_PROVIDER_TYPE
 ForgeRegistries.FOLIAGE_PLACER_TYPES -> BuiltInRegistries.FOLIAGE_PLACER_TYPE
 ForgeRegistries.TREE_DECORATOR_TYPES -> BuiltInRegistries.TREE_DECORATOR_TYPE
+ForgeRegistries.PAINTING_VARIANTS -> BuiltInRegistries.PAINTING_VARIANT
+ForgeRegistries.ENCHANTMENTS -> BuiltInRegistries.ENCHANTMENT
+ForgeRegistries$Keys.BLOCKS -> Registries.BLOCK
+ForgeRegistries$Keys.FLUIDS -> Registries.FLUID
+ForgeRegistries$Keys.ITEMS -> Registries.ITEM
+ForgeRegistries$Keys.MOB_EFFECTS -> Registries.MOB_EFFECT
+ForgeRegistries$Keys.POTIONS -> Registries.POTION
+ForgeRegistries$Keys.ATTRIBUTES -> Registries.ATTRIBUTE
+ForgeRegistries$Keys.STAT_TYPES -> Registries.STAT_TYPE
+ForgeRegistries$Keys.COMMAND_ARGUMENT_TYPES -> Registries.COMMAND_ARGUMENT_TYPE
+ForgeRegistries$Keys.SOUND_EVENTS -> Registries.SOUND_EVENT
+ForgeRegistries$Keys.ENCHANTMENTS -> Registries.ENCHANTMENT
+ForgeRegistries$Keys.ENTITY_TYPES -> Registries.ENTITY_TYPE
+ForgeRegistries$Keys.PAINTING_VARIANTS -> Registries.PAINTING_VARIANT
+ForgeRegistries$Keys.PARTICLE_TYPES -> Registries.PARTICLE_TYPE
+ForgeRegistries$Keys.MENU_TYPES -> Registries.MENU
+ForgeRegistries$Keys.BLOCK_ENTITY_TYPES -> Registries.BLOCK_ENTITY_TYPE
+ForgeRegistries$Keys.RECIPE_TYPES -> Registries.RECIPE_TYPE
+ForgeRegistries$Keys.RECIPE_SERIALIZERS -> Registries.RECIPE_SERIALIZER
+ForgeRegistries$Keys.VILLAGER_PROFESSIONS -> Registries.VILLAGER_PROFESSION
+ForgeRegistries$Keys.POI_TYPES -> Registries.POINT_OF_INTEREST_TYPE
+ForgeRegistries$Keys.MEMORY_MODULE_TYPES -> Registries.MEMORY_MODULE_TYPE
+ForgeRegistries$Keys.SENSOR_TYPES -> Registries.SENSOR_TYPE
+ForgeRegistries$Keys.SCHEDULES -> Registries.SCHEDULE
+ForgeRegistries$Keys.ACTIVITIES -> Registries.ACTIVITY
+ForgeRegistries$Keys.WORLD_CARVERS -> Registries.CARVER
+ForgeRegistries$Keys.FEATURES -> Registries.FEATURE
+ForgeRegistries$Keys.CHUNK_STATUS -> Registries.CHUNK_STATUS
+ForgeRegistries$Keys.BLOCK_STATE_PROVIDER_TYPES -> Registries.BLOCK_STATE_PROVIDER_TYPE
+ForgeRegistries$Keys.FOLIAGE_PLACER_TYPES -> Registries.FOLIAGE_PLACER_TYPE
+ForgeRegistries$Keys.TREE_DECORATOR_TYPES -> Registries.TREE_DECORATOR_TYPE
+ForgeRegistries$Keys.BIOMES -> Registries.BIOME
 IForgeRegistry.register(ResourceLocation, Object) -> Registry.register(Registry, ResourceLocation, Object) | Registry.register(Registry, Identifier, Object)
 IForgeRegistry.getValue(ResourceLocation) -> Registry.getValue(ResourceLocation) | Registry.getValue(Identifier) | Registry.get(ResourceLocation)
 IForgeRegistry.getKey(Object) -> Registry.getKey(Object)
@@ -721,6 +773,7 @@ IForgeRegistry.getEntries() -> Registry.entrySet()
 IForgeRegistry.getHolder(ResourceKey) -> Registry.getHolder(ResourceKey) | Registry.get(ResourceKey)
 IForgeRegistry.getHolder(ResourceLocation) -> Registry.getHolder(ResourceLocation) | Registry.get(ResourceLocation) | Registry.get(Identifier)
 IForgeRegistry.getRegistryKey() -> Registry.key()
+always ForgeConfigSpec$ConfigValue.get() -> shims/Settings.get
 RegistryObject.isPresent() -> DeferredHolder.isBound()
 RegistryObject.getHolder() -> DeferredHolder.getDelegate()
 class net/minecraftforge/eventbus/api/Event$Result -> net/neoforged/neoforge/common/util/TriState
@@ -799,8 +852,8 @@ class ConfigScreenHandler$ConfigScreenFactory -> IConfigScreenFactory
 new ConfigScreenHandler$ConfigScreenFactory(BiFunction) -> shims/ConfigScreens.of(BiFunction)
 new ConfigScreenHandler$ConfigScreenFactory(Function) -> shims/ConfigScreens.of(Function)
 IEventBus.post(Event) -> shims/Events.post
-IEventBus.register(Object) -> shims/Listeners.register
-IEventBus.unregister(Object) -> shims/Listeners.unregister
+always IEventBus.register(Object) -> shims/Listeners.register
+always IEventBus.unregister(Object) -> shims/Listeners.unregister
 Event.setCanceled(boolean) -> shims/Events.cancel
 Event.isCanceled() -> shims/Events.isCanceled
 Event.isCancelable() -> shims/Events.isCancelable
