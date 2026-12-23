@@ -1,0 +1,5 @@
+# Changes to the game that only make sense on Fabric itself. Forge and NeoForge do the same in their own way,
+# or their game is put together differently. Each line is a mixin class, mostly from Fabric API.
+
+# Looks for the game's own jar on the disk, which Forge has taken apart.
+net/fabricmc/fabric/mixin/resource/loader/DefaultResourcePackMixin

@@ -91,12 +91,14 @@ class MixinRewriterTest extends MixinBench {
         translate(null, IMPORTS + "@Mixin(g.World.class) public interface Acc { @Accessor(\"name\") String getTheName(); @Accessor void setTime(int t); @Invoker(\"light\") int callLight(int x); }",
                 "package mod; public class Use { public static String of(g.World w) { return ((mod.mixin.Acc) w).getTheName() + ((mod.mixin.Acc) w).callLight(2); } }");
         String use = calls(method(node("mod/Use"), "of"));
-        String duck = use.replaceAll(".*?(\\S+)\\.getTheName.*", "$1");
+        String duck = use.replaceAll(".*?(\\S+)\\.(\\S+)getTheName.*", "$1");
+        String prefix = use.replaceAll(".*?(\\S+)\\.(\\S+)getTheName.*", "$2");
+        assertTrue(prefix.startsWith("ultimateloader$"), prefix); // two mods may both call it getTheName
         assertFalse(duck.startsWith("mod/mixin/"), duck);
         ClassNode plain = node(duck);
-        assertEquals("g/level/World.name ", calls(method(plain, "getTheName")));
-        assertEquals("g/level/World.time ", calls(method(plain, "setTime")));
-        assertEquals("g/level/World.light(I)I ", calls(method(plain, "callLight")));
+        assertEquals("g/level/World.name ", calls(method(plain, prefix + "getTheName")));
+        assertEquals("g/level/World.time ", calls(method(plain, prefix + "setTime")));
+        assertEquals("g/level/World.light(I)I ", calls(method(plain, prefix + "callLight")));
         assertEquals("[" + duck + "]", node("mod/mixin/Acc").interfaces.toString());
         assertEquals("[Acc]", config.get("mixins").toString());
         assertTrue(ClassInfo.read(classes.get(duck)).isInterface());
@@ -225,5 +227,16 @@ class MixinRewriterTest extends MixinBench {
         rules = "default Stack -> new Stack()\n";
         translate(null, mixin);
         assertTrue(calls(node("mod/mixin/A")).contains("g/Stack.<init>()V"));
+    }
+
+    @Test
+    void someMixinsHaveNoPlaceOnForge() {
+        unwanted = java.util.Collections.singleton("mod/mixin/A");
+        translate(null, IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"rain\", at = @At(\"HEAD\")) private void a(CallbackInfo ci) {} }",
+                IMPORTS + "@Mixin(g.World.class) public class B { @Inject(method = \"light\", at = @At(\"HEAD\")) private void b(int x, CallbackInfo ci) {} }");
+        assertEquals("[B]", config.get("mixins").toString());
+        assertFalse(classes.containsKey("mod/mixin/A"));
+        assertEquals(0, notes.count(Notes.Kind.MIXIN)); // nothing is missing, the host does it itself
+        assertTrue(MixinRewriter.notOnForge().contains("net/fabricmc/fabric/mixin/resource/loader/DefaultResourcePackMixin"));
     }
 }

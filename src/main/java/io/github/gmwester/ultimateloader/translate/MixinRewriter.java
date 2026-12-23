@@ -89,6 +89,7 @@ final class MixinRewriter {
     private final boolean constructors;
     private Result result;
     private Rules rules;
+    private Set<String> unwanted = Collections.emptySet();
     private boolean adapted;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
@@ -109,6 +110,26 @@ final class MixinRewriter {
         this.rules = rules;
         shapes.rules(rules);
         return this;
+    }
+
+    /** Mixins to leave out although they would fit. */
+    MixinRewriter without(Set<String> mixins) {
+        unwanted = mixins;
+        return this;
+    }
+
+    /** Those that have no place on Forge and NeoForge. */
+    static Set<String> notOnForge() {
+        Set<String> names = new HashSet<>();
+        try (java.io.InputStream in = MixinRewriter.class.getResourceAsStream("not-on-forge.txt")) {
+            for (String line : new String(io.github.gmwester.ultimateloader.util.Files2.readAll(in), StandardCharsets.UTF_8).split("\\R")) {
+                String name = line.replaceAll("#.*", "").trim();
+                if (!name.isEmpty()) names.add(name);
+            }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("The loader file is damaged: not-on-forge.txt", e);
+        }
+        return names;
     }
 
     /** Whether a place was found that is not exactly the one written down. */
@@ -266,6 +287,8 @@ final class MixinRewriter {
         }
         injectors.put("defaultRequire", 0);
         config.put("injectors", injectors);
+        // Forge and NeoForge add methods to the game that are not there on Fabric, and some mixins do the same.
+        config.remove("overwrites");
         for (String list : LISTS) {
             if (!(config.get(list) instanceof List)) continue;
             List<Object> kept = new ArrayList<>();
@@ -273,6 +296,10 @@ final class MixinRewriter {
                 String internal = pack + name.toString().replace('.', '/');
                 byte[] content = result.classes.get(internal);
                 if (content == null) continue;
+                if (unwanted.contains(internal)) {
+                    result.classes.remove(internal);
+                    continue;
+                }
                 Object known = refmap.get(internal);
                 if (mixin(internal, content, known instanceof Map ? (Map<?, ?>) known : Collections.emptyMap())) kept.add(name);
             }
@@ -554,6 +581,10 @@ final class MixinRewriter {
         for (MethodNode method : plain.methods) body(work, method, target);
         plain.name = home + name;
         plain.access |= ACC_PUBLIC;
+        // Several mods may give one class the same thing under the same name, and Java would not know which of them is meant.
+        for (MethodNode method : plain.methods) {
+            if (!method.name.startsWith("<")) result.renamed.put(plain.name + "." + method.name + method.desc, Unique.prefix(modId, name) + method.name);
+        }
         plain.innerClasses.clear();
         plain.outerClass = null;
         plain.nestHostClass = null;

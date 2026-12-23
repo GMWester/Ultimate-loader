@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,7 +86,8 @@ public final class ModTranslator {
 
         List<String> configs = new ArrayList<>();
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
-        MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rules(replacements).rewrite(configs, classes, others);
+        MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rules(replacements)
+                .without(host.loader.isForgeLike() && mod.loader.isFabricLike() ? MixinRewriter.notOnForge() : Collections.<String>emptySet()).rewrite(configs, classes, others);
         Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(replacements).shims(prepared.shims).rewrite(prepared.classes);
         others = prepared.resources;
         Map<String, byte[]> lowered = new JavaLevel(JavaLevel.running(), new GameIndex()).lower(rewritten.classes,
