@@ -45,6 +45,35 @@ public final class Gone {
         throw (E) error;
     }
 
+    /** What the game handed over in calls that are still going on, and the mod knows nothing about. */
+    private static final ThreadLocal<ArrayList<Object[]>> AROUND = new ThreadLocal<>();
+
+    public static void enter(Object[] values) {
+        ArrayList<Object[]> around = AROUND.get();
+        if (around == null) AROUND.set(around = new ArrayList<>());
+        around.add(values);
+    }
+
+    public static void leave() {
+        ArrayList<Object[]> around = AROUND.get();
+        around.remove(around.size() - 1);
+    }
+
+    /** For an argument the game wants and the mod did not give: the latest thing of that kind from the game itself, or nothing. */
+    public static Object around(Class<?> kind) {
+        ArrayList<Object[]> around = AROUND.get();
+        for (int i = around == null ? -1 : around.size() - 1; i >= 0; i--) {
+            for (Object value : around.get(i)) {
+                if (kind.isInstance(value)) return value;
+            }
+        }
+        return null;
+    }
+
+    public static Object or(Object first, Object second) {
+        return first != null ? first : second;
+    }
+
     /** The value if it is of the wanted kind or can be made into it, otherwise nothing. */
     public static Object as(Object value, Class<?> kind) {
         if (kind.isInstance(value)) return value;

@@ -463,14 +463,65 @@ public final class ClassRewriter extends Remapper {
             Type result = Type.getReturnType(newDesc);
             MethodVisitor mv = cv.visitMethod(ACC_PUBLIC | ACC_SYNTHETIC, method, newDesc, null, null);
             mv.visitCode();
-            mv.visitVarInsn(ALOAD, 0);
-            shapes.push(mv, arguments(newDesc), 1, arguments(desc));
-            mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            Type[] takes = arguments(newDesc);
+            around(mv, takes, arguments(desc), 1, Type.getReturnType(desc), () -> {
+                mv.visitVarInsn(ALOAD, 0);
+                shapes.push(mv, takes, 1, arguments(desc));
+                mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            });
             shapes.convert(mv, Type.getReturnType(desc), result);
             mv.visitInsn(result.getOpcode(IRETURN));
             mv.visitMaxs(0, 0);
             mv.visitEnd();
             notes.add(Notes.Kind.FITTED, name + "." + method + desc);
+        }
+
+        /**
+         * Calls the mod with less than the game gave, and keeps the rest at hand: what the mod calls in turn may want it.
+         *
+         * @param given sits in local variables from {@code first} on
+         */
+        private void around(MethodVisitor mv, Type[] given, Type[] passed, int first, Type leaves, Runnable call) {
+            int[] used = shapes.match(given, passed);
+            boolean more = false;
+            for (int i = 0; i < given.length; i++) {
+                boolean kept = given[i].getSort() == Type.OBJECT;
+                for (int from : used) kept &= from != i;
+                more |= kept;
+            }
+            if (!more) {
+                call.run();
+                return;
+            }
+            Label start = new Label();
+            Label end = new Label();
+            Label after = new Label();
+            mv.visitIntInsn(SIPUSH, given.length);
+            mv.visitTypeInsn(ANEWARRAY, OBJECT);
+            for (int i = 0, local = first; i < given.length; local += given[i++].getSize()) {
+                if (given[i].getSort() != Type.OBJECT) continue;
+                mv.visitInsn(DUP);
+                mv.visitIntInsn(SIPUSH, i);
+                mv.visitVarInsn(ALOAD, local);
+                mv.visitInsn(AASTORE);
+            }
+            mv.visitMethodInsn(INVOKESTATIC, helper, "enter", "([Ljava/lang/Object;)V", false);
+            mv.visitTryCatchBlock(start, end, end, null);
+            mv.visitLabel(start);
+            call.run();
+            mv.visitMethodInsn(INVOKESTATIC, helper, "leave", "()V", false);
+            mv.visitJumpInsn(GOTO, after);
+            mv.visitLabel(end);
+            List<Object> locals = new ArrayList<>();
+            locals.add(name);
+            for (Type type : given) locals.add(frameType(type));
+            boolean frames = (node.version & 0xFFFF) >= V1_6;
+            if (frames) mv.visitFrame(F_FULL, locals.size(), locals.toArray(), 1, new Object[] {"java/lang/Throwable"});
+            mv.visitMethodInsn(INVOKESTATIC, helper, "leave", "()V", false);
+            mv.visitInsn(ATHROW);
+            mv.visitLabel(after);
+            Object[] left = leaves.getSort() == Type.VOID ? new Object[0] : new Object[] {frameType(leaves)};
+            if (frames) mv.visitFrame(F_FULL, locals.size(), locals.toArray(), left.length, left);
         }
 
         /** The game calls another method now. It gets one that asks what the mod wrote, and the parent class when that has no answer. */
@@ -489,9 +540,12 @@ public final class ClassRewriter extends Remapper {
                 mv.visitVarInsn(ASTORE, free++);
                 have.add(shapes.result(value));
             }
-            mv.visitVarInsn(ALOAD, 0);
-            shapes.push(mv, have.toArray(new Type[0]), 1, wants);
-            mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            Type[] all = have.toArray(new Type[0]);
+            around(mv, all, wants, 1, Type.getReturnType(desc), () -> {
+                mv.visitVarInsn(ALOAD, 0);
+                shapes.push(mv, all, 1, wants);
+                mv.visitMethodInsn(itf ? INVOKEINTERFACE : INVOKEVIRTUAL, name, method, desc, itf);
+            });
             shapes.convert(mv, Type.getReturnType(desc), result);
             MemberInfo parent = itf ? null : wide.method(newSuper, now.name, now.desc);
             if (parent != null && !parent.isAbstract() && !parent.owner.isInterface() && result.getSort() == Type.OBJECT) {

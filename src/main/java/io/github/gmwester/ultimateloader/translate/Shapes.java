@@ -296,12 +296,28 @@ final class Shapes {
         for (int i = 0, at = firstLocal; i < have.length; at += have[i++].getSize()) local[i] = at;
         for (int n = 0; n < need.length; n++) {
             if (from[n] < 0) {
-                empty(mv, need[n]);
+                fill(mv, need[n]);
             } else {
                 mv.visitVarInsn(have[from[n]].getOpcode(Opcodes.ILOAD), local[from[n]]);
                 convert(mv, have[from[n]], need[n]);
             }
         }
+    }
+
+    /** Something the mod does not give because it did not exist back then. */
+    private void fill(MethodVisitor mv, Type type) {
+        if (type.getSort() != Type.OBJECT || helper.isEmpty() || GameIndex.isJavas(type.getInternalName())) {
+            empty(mv, type);
+            return;
+        }
+        mv.visitLdcInsn(type);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "around", "(Ljava/lang/Class;)Ljava/lang/Object;", false);
+        Rules.Use otherwise = rules == null ? null : rules.otherwise(type.getInternalName());
+        if (otherwise != null) {
+            write(mv, otherwise, new Type[0], Type.getObjectType("java/lang/Object"), use -> { });
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "or", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
+        }
+        mv.visitTypeInsn(Opcodes.CHECKCAST, type.getInternalName());
     }
 
     /** Whether an object that is needed would have to be left empty. */

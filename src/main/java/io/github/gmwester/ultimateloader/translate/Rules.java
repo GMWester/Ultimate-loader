@@ -83,6 +83,8 @@ public final class Rules {
     private final Map<String, Use> duties = new HashMap<>();
     /** Methods the game no longer calls, and what it calls instead. */
     private final Map<String, List<Instead>> successors = new HashMap<>();
+    /** What to give where the game wants something of a type and nobody has one. */
+    private final Map<String, Use> defaults = new HashMap<>();
     private Shims.On shims;
 
     /** A method the game calls where it used to call another one that mods have written. */
@@ -134,6 +136,24 @@ public final class Rules {
             Side after = new Side(newShort, now, toNew);
             if (rule.startsWith("guard ")) {
                 for (Use use : resolve(rule.substring(6).trim(), before, number)) rules.guarded.add(use.owner + "." + use.name + use.desc);
+                continue;
+            }
+            if (rule.startsWith("default ")) {
+                String[] parts = rule.substring(8).split("->");
+                if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
+                String type = find(parts[0].trim(), newShort);
+                for (String option : type == null ? new String[0] : parts[1].split("\\|")) {
+                    for (Use use : rules.usable(resolve(option.trim(), after, number))) rules.defaults.putIfAbsent(toNew.cls(type), use);
+                }
+                continue;
+            }
+            if (rule.startsWith("raw ")) {
+                // For libraries, which are not part of the game's own file.
+                String[] parts = rule.substring(4).split("->");
+                if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
+                for (String option : parts[1].split("\\|")) {
+                    for (Use use : rules.usable(resolve(option.trim(), after, number))) rules.members.computeIfAbsent(parts[0].trim(), k -> new ArrayList<>()).add(use);
+                }
                 continue;
             }
             if (rule.startsWith("implement ")) {
@@ -243,6 +263,11 @@ public final class Rules {
 
     private static boolean isShim(Use use) {
         return use.member != null && use.member.desc.startsWith("(") && use.member.owner.name.startsWith(Shims.PLACE);
+    }
+
+    /** What to give where something of this type is wanted and there is none, or null. */
+    Use otherwise(String type) {
+        return defaults.get(type);
     }
 
     Shims.On shims() {

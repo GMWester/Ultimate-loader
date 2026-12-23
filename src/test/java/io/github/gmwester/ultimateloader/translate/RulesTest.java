@@ -162,6 +162,24 @@ class RulesTest {
     }
 
     @Test
+    void whatTheGameHandsOverIsThereWhenTheGameWantsIt() throws Exception {
+        String[] before = {"package g; public class Lookup { }", "package g; public class Stack { public String save(String into) { return into; } }",
+                "package g; public abstract class Data { public abstract String save(String into); public String store() { return save(\"d\"); } }"};
+        String[] after = {"package g; public class Lookup { public static final Lookup ANY = new Lookup(); }", "package g; public class Stack { public String save(String into, Lookup l) { return into + (l == null ? \" none\" : l == Lookup.ANY ? \" any\" : \" given\"); } }",
+                "package g; public abstract class Data { public abstract String save(String into, Lookup l); public String store() { return save(\"d\", new Lookup()); } }"};
+        String mod = "public class Mod extends g.Data { public String save(String into) { return new g.Stack().save(into); } public static Object run() { return new Mod().store() + ',' + new g.Stack().save(\"e\"); } }";
+        assertEquals("d given,e none", play(before, after, "", mod));
+        assertEquals("d given,e any", play(before, after, "default Lookup -> Lookup.ANY\n", mod));
+    }
+
+    @Test
+    void librariesAreNamedInFull() throws Exception {
+        String[] before = {"package lib; public class Result { public String get() { return \"g\"; } }", "package g; public class G { }"};
+        String[] after = {"package lib; public class Result { public String result() { return \"r\"; } }", "package g; public class G { }"};
+        assertEquals("r", play(before, after, "raw lib/Result.get()Ljava/lang/String; -> Result.result()\n", "public class Mod { public static Object run() { return new lib.Result().get(); } }"));
+    }
+
+    @Test
     void theRulesThatShipCanBeRead() throws Exception {
         JarSet nothing = new JarSet();
         Rules.parse(Rules.shipped(), Shims.shipped(), nothing.names(), new GameIndex(nothing), new Chain(), nothing.names(), new GameIndex(nothing), new Chain());

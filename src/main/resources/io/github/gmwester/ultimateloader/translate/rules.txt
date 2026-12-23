@@ -6,6 +6,16 @@
 #   Class.name(types)     a method. Without the types: a field, or else every method of that name
 #   class Old -> New      a class that was folded into another
 #
+#   A.b().c(types)        what is called on the result of another call
+#   nothing | this        nothing has to happen any more. "this" gives back the object it was called on
+#   shims/X.y(types)      a helper from src/shims. It counts as existing where all it calls exists
+#   convert A -> B: C     how a value of one type becomes another
+#   default A -> B        what to give where the game wants an A, the mod has none and the game did not hand one over
+#   guard A.b(types)      the game may turn this call down with an exception. The mod goes on without
+#   override A <- B       the game calls B now where mods have written A. "with" adds values that A wants and B lacks
+#   implement A -> B      a new duty of a class that mods know nothing about, and what does it for them
+#   raw a/B.c()V -> D     like the first, for libraries, whose classes are written out in full
+#
 # A rule is skipped when either side does not exist, so versions are never mentioned.
 
 # Identifiers: made by functions since 1.21, called Identifier since 1.21.11.
@@ -58,3 +68,211 @@ Registry.ENCHANTMENT_REGISTRY <-> Registries.ENCHANTMENT
 # The world an entity is in: a field until 1.19.4, a method since.
 Entity.level <-> Entity.level()
 Entity.onGround <-> Entity.onGround()
+
+# ---------------------------------------------------------------- 1.20.2
+EditBox.tick() -> nothing
+Screen.renderBackground(GuiGraphics) -> nothing
+Screen.renderDirtBackground(GuiGraphics) -> nothing
+Options.renderDebug -> Minecraft.getInstance().getDebugOverlay().showDebugScreen()
+FriendlyByteBuf.readAnySizeNbt() -> FriendlyByteBuf.readNbt()
+AbstractClientPlayer.getSkinTextureLocation() -> AbstractClientPlayer.getSkin().texture() | AbstractClientPlayer.getSkin().body().texturePath()
+AbstractClientPlayer.getCloakTextureLocation() -> AbstractClientPlayer.getSkin().capeTexture() | AbstractClientPlayer.getSkin().cape().texturePath()
+AbstractClientPlayer.getModelName() -> AbstractClientPlayer.getSkin().model().id()
+Minecraft.isConnectedToRealms() -> nothing
+DimensionDataStorage.computeIfAbsent(Function, Supplier, String) -> shims/Saved.compute | shims/Saved.computeTyped
+DimensionDataStorage.get(Function, String) -> shims/Saved.get | shims/Saved.getTyped
+
+# ---------------------------------------------------------------- 1.20.3 to 1.20.4
+AbstractSelectionList.x0 -> AbstractSelectionList.getX()
+AbstractSelectionList.x1 -> AbstractSelectionList.getRight()
+AbstractSelectionList.y0 -> AbstractSelectionList.getY()
+AbstractSelectionList.y1 -> AbstractSelectionList.getBottom()
+AbstractSelectionList.setRenderBackground(boolean) -> nothing
+AbstractSelectionList.setRenderTopAndBottom(boolean) -> nothing
+AbstractSelectionList.setLeftPos(int) -> AbstractSelectionList.setX(int)
+ComponentContents.EMPTY -> PlainTextContents.EMPTY
+class LiteralContents -> PlainTextContents$LiteralContents
+Component$Serializer.toJson(Component) -> shims/Texts.toJson
+Component$Serializer.toJsonTree(Component) -> shims/Texts.toTree
+Component$Serializer.fromJson(String) -> shims/Texts.fromJson
+Component$Serializer.fromJson(JsonElement) -> shims/Texts.fromTree
+
+# ---------------------------------------------------------------- 1.20.5: what is kept with an item
+ItemStack.getTag() -> shims/ItemTags.get
+ItemStack.hasTag() -> shims/ItemTags.has
+ItemStack.setTag(CompoundTag) -> shims/ItemTags.set
+ItemStack.getOrCreateTag() -> shims/ItemTags.getOrCreate
+ItemStack.getTagElement(String) -> shims/ItemTags.getElement
+ItemStack.getOrCreateTagElement(String) -> shims/ItemTags.getOrCreateElement
+ItemStack.addTagElement(String, Tag) -> shims/ItemTags.addElement
+ItemStack.setHoverName(Component) -> shims/ItemTags.setName
+ItemStack.hasCustomHoverName() -> shims/ItemTags.hasName
+ItemStack.resetHoverName() -> shims/ItemTags.resetName
+ItemStack.isSameItemSameTags(ItemStack, ItemStack) -> ItemStack.isSameItemSameComponents(ItemStack, ItemStack)
+ItemStack.save(CompoundTag) -> shims/Stacks.save
+ItemStack.of(CompoundTag) -> shims/Stacks.load
+FriendlyByteBuf.writeItem(ItemStack) -> shims/Stacks.write
+FriendlyByteBuf.readItem() -> shims/Stacks.read
+default HolderLookup$Provider -> shims/Stacks.registries()
+default RegistryAccess -> shims/Stacks.registries()
+
+# 1.20.5: things that are wrapped in a holder now
+convert MobEffect -> Holder: BuiltInRegistries.MOB_EFFECT.wrapAsHolder(Object)
+convert Attribute -> Holder: BuiltInRegistries.ATTRIBUTE.wrapAsHolder(Object)
+convert SoundEvent -> Holder: BuiltInRegistries.SOUND_EVENT.wrapAsHolder(Object)
+convert Potion -> Holder: BuiltInRegistries.POTION.wrapAsHolder(Object)
+convert GameEvent -> Holder: BuiltInRegistries.GAME_EVENT.wrapAsHolder(Object)
+convert Holder -> MobEffect: Holder.value()
+convert Holder -> Attribute: Holder.value()
+convert Holder -> SoundEvent: Holder.value()
+convert Holder -> Potion: Holder.value()
+convert Holder -> GameEvent: Holder.value()
+
+# 1.20.5: everything else
+SynchedEntityData.define(EntityDataAccessor, Object) -> shims/EntityData.define
+override BlockBehaviour.use(BlockState, Level, BlockPos, Player, InteractionHand, BlockHitResult) <- BlockBehaviour.useWithoutItem(BlockState, Level, BlockPos, Player, BlockHitResult) with InteractionHand.MAIN_HAND
+override BlockEntity.load(CompoundTag) <- BlockEntity.loadAdditional
+BlockEntity.load(CompoundTag) -> BlockEntity.loadAdditional
+Screen.BACKGROUND_LOCATION -> Screen.MENU_BACKGROUND
+SharedConstants.isAllowedChatCharacter(char) -> StringUtil.isAllowedChatCharacter
+SharedConstants.filterText(String) -> StringUtil.filterText(String)
+class FriendlyByteBuf$Writer -> StreamEncoder
+class FriendlyByteBuf$Reader -> StreamDecoder
+raw com/mojang/serialization/DataResult.get()Lcom/mojang/datafixers/util/Either; -> shims/Results.get
+raw com/mojang/serialization/DataResult.getOrThrow(ZLjava/util/function/Consumer;)Ljava/lang/Object; -> shims/Results.getOrThrow
+
+# ---------------------------------------------------------------- 1.21
+VertexConsumer.endVertex() -> nothing
+Minecraft.getFrameTime() -> Minecraft.getTimer().getGameTimeDeltaPartialTick(boolean) | Minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(boolean)
+Minecraft.getDeltaFrameTime() -> Minecraft.getTimer().getRealtimeDeltaTicks() | Minecraft.getDeltaTracker().getRealtimeDeltaTicks()
+Minecraft.getTimer() -> Minecraft.getDeltaTracker()
+
+# ---------------------------------------------------------------- 1.21.2
+class InteractionResultHolder -> shims/InteractionResultHolder
+convert shims/InteractionResultHolder -> InteractionResult: shims/InteractionResultHolder.getResult()
+class ItemInteractionResult -> InteractionResult
+ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION -> InteractionResult.TRY_WITH_EMPTY_HAND
+ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION -> InteractionResult.PASS
+ItemInteractionResult.result() -> this
+ItemInteractionResult.sidedSuccess(boolean) -> InteractionResult.SUCCESS
+InteractionResult.sidedSuccess(boolean) -> InteractionResult.SUCCESS
+Registry.get(ResourceLocation) -> Registry.getValue(ResourceLocation) | Registry.getValue(Identifier)
+Registry.get(ResourceKey) -> Registry.getValue(ResourceKey)
+Registry.getHolder(ResourceKey) -> Registry.get(ResourceKey)
+Registry.getHolder(ResourceLocation) -> Registry.get(ResourceLocation) | Registry.get(Identifier)
+Registry.getHolderOrThrow(ResourceKey) -> Registry.getOrThrow(ResourceKey)
+Registry.getTag(TagKey) -> Registry.get(TagKey)
+class FastColor$ARGB32 -> ARGB
+class FastColor -> ARGB
+class DirectionProperty -> EnumProperty
+
+# ---------------------------------------------------------------- 1.21.5: data tags
+CompoundTag.contains(String, int) -> shims/Nbt.contains
+CompoundTag.getAllKeys() -> CompoundTag.keySet()
+CompoundTag.getString(String) -> shims/Nbt.getString
+CompoundTag.getByte(String) -> CompoundTag.getByteOr
+CompoundTag.getShort(String) -> CompoundTag.getShortOr
+CompoundTag.getInt(String) -> CompoundTag.getIntOr
+CompoundTag.getLong(String) -> CompoundTag.getLongOr
+CompoundTag.getFloat(String) -> CompoundTag.getFloatOr
+CompoundTag.getDouble(String) -> CompoundTag.getDoubleOr
+CompoundTag.getBoolean(String) -> CompoundTag.getBooleanOr
+CompoundTag.getCompound(String) -> CompoundTag.getCompoundOrEmpty
+CompoundTag.getList(String, int) -> CompoundTag.getListOrEmpty
+CompoundTag.putUUID(String, UUID) -> shims/Nbt.putId
+CompoundTag.getUUID(String) -> shims/Nbt.getId
+CompoundTag.hasUUID(String) -> shims/Nbt.hasId
+ListTag.getString(int) -> shims/Nbt.getString
+ListTag.getCompound(int) -> ListTag.getCompoundOrEmpty
+ListTag.getList(int) -> ListTag.getListOrEmpty
+ListTag.getInt(int) -> ListTag.getIntOr
+ListTag.getFloat(int) -> ListTag.getFloatOr
+ListTag.getDouble(int) -> ListTag.getDoubleOr
+ListTag.getShort(int) -> ListTag.getShortOr
+NumericTag.getAsInt() -> NumericTag.intValue()
+NumericTag.getAsLong() -> NumericTag.longValue()
+NumericTag.getAsShort() -> NumericTag.shortValue()
+NumericTag.getAsByte() -> NumericTag.byteValue()
+NumericTag.getAsDouble() -> NumericTag.doubleValue()
+NumericTag.getAsFloat() -> NumericTag.floatValue()
+NumericTag.getAsNumber() -> NumericTag.box()
+Tag.getAsString() -> Tag.asString()
+new ClickEvent(ClickEvent$Action, String) -> shims/ChatEvents.click
+new HoverEvent(HoverEvent$Action, Object) -> shims/ChatEvents.hover
+
+# ---------------------------------------------------------------- 1.21.6: blocks and entities no longer see the tag
+convert ValueOutput -> CompoundTag: shims/Values.tag(ValueOutput)
+convert ValueInput -> CompoundTag: shims/Values.tag(ValueInput)
+
+# ---------------------------------------------------------------- 1.21.9 and later
+Level.isClientSide -> Level.isClientSide()
+Entity.getServer() -> Entity.level().getServer()
+CommandSourceStack.hasPermission(int) -> shims/Permission.has
+
+# ---------------------------------------------------------------- 26.1: the client was rebuilt
+Minecraft.screen -> Minecraft.gui.screen()
+Minecraft.setScreen(Screen) -> Minecraft.gui.setScreen(Screen)
+Minecraft.getOverlay() -> Minecraft.gui.overlay()
+class GuiGraphics -> GuiGraphicsExtractor
+GuiGraphics.drawString -> GuiGraphicsExtractor.text
+GuiGraphics.drawCenteredString -> GuiGraphicsExtractor.centeredText
+GuiGraphics.drawWordWrap -> GuiGraphicsExtractor.textWithWordWrap
+GuiGraphics.drawStringWithBackdrop -> GuiGraphicsExtractor.textWithBackdrop
+GuiGraphics.hLine -> GuiGraphicsExtractor.horizontalLine
+GuiGraphics.vLine -> GuiGraphicsExtractor.verticalLine
+GuiGraphics.renderItem -> GuiGraphicsExtractor.item
+GuiGraphics.renderFakeItem -> GuiGraphicsExtractor.fakeItem
+GuiGraphics.renderItemDecorations -> GuiGraphicsExtractor.itemDecorations
+GuiGraphics.renderOutline -> GuiGraphicsExtractor.outline
+GuiGraphics.renderComponentHoverEffect -> GuiGraphicsExtractor.componentHoverEffect
+Renderable.render(GuiGraphics, int, int, float) -> Renderable.extractRenderState
+Screen.render(GuiGraphics, int, int, float) -> Screen.extractRenderState
+AbstractWidget.render(GuiGraphics, int, int, float) -> AbstractWidget.extractRenderState
+override Renderable.render(GuiGraphics, int, int, float) <- Renderable.extractRenderState
+override Screen.render(GuiGraphics, int, int, float) <- Screen.extractRenderState
+override AbstractWidget.renderWidget(GuiGraphics, int, int, float) <- AbstractWidget.extractWidgetRenderState
+
+# ---------------------------------------------------------------- Forge and NeoForge
+guard net/neoforged/bus/api/IEventBus.register(Object)
+guard net/neoforged/bus/api/IEventBus.addListener
+guard net/minecraftforge/eventbus/api/IEventBus.register(Object)
+guard net/minecraftforge/eventbus/api/IEventBus.addListener
+class net/minecraftforge/fml/javafmlmod/FMLJavaModLoadingContext -> net/neoforged/fml/ModLoadingContext
+FMLJavaModLoadingContext.get() -> net/neoforged/fml/ModLoadingContext.get()
+FMLJavaModLoadingContext.getModEventBus() -> net/neoforged/fml/ModLoadingContext.getActiveContainer().getEventBus()
+ModLoadingContext.registerConfig -> net/neoforged/fml/ModLoadingContext.getActiveContainer().registerConfig
+class net/minecraftforge/registries/IForgeRegistry -> net/minecraft/core/Registry
+IForgeRegistry.getValue(ResourceLocation) -> Registry.getValue(ResourceLocation) | Registry.getValue(Identifier) | Registry.get(ResourceLocation)
+IForgeRegistry.getKey(Object) -> Registry.getKey(Object)
+IForgeRegistry.getResourceKey(Object) -> Registry.getResourceKey(Object)
+IForgeRegistry.containsKey(ResourceLocation) -> Registry.containsKey(ResourceLocation)
+IForgeRegistry.getValues() -> Registry.stream().toList()
+IForgeRegistry.getKeys() -> Registry.keySet()
+IForgeRegistry.getEntries() -> Registry.entrySet()
+IForgeRegistry.getHolder(ResourceKey) -> Registry.getHolder(ResourceKey) | Registry.get(ResourceKey)
+IForgeRegistry.getHolder(ResourceLocation) -> Registry.getHolder(ResourceLocation) | Registry.get(ResourceLocation) | Registry.get(Identifier)
+IForgeRegistry.getRegistryKey() -> Registry.key()
+RegistryObject.isPresent() -> DeferredHolder.isBound()
+RegistryObject.getHolder() -> DeferredHolder.getDelegate()
+class net/minecraftforge/eventbus/api/Event$Result -> net/neoforged/neoforge/common/util/TriState
+class net/neoforged/bus/api/Event$Result -> net/neoforged/neoforge/common/util/TriState
+Event$Result.ALLOW -> net/neoforged/neoforge/common/util/TriState.TRUE
+Event$Result.DENY -> net/neoforged/neoforge/common/util/TriState.FALSE
+Event$Result.DEFAULT -> net/neoforged/neoforge/common/util/TriState.DEFAULT
+class net/neoforged/neoforge/event/TickEvent$PlayerTickEvent -> net/neoforged/neoforge/event/tick/PlayerTickEvent$Post
+class net/neoforged/neoforge/event/TickEvent$ServerTickEvent -> net/neoforged/neoforge/event/tick/ServerTickEvent$Post
+class net/neoforged/neoforge/event/TickEvent$LevelTickEvent -> net/neoforged/neoforge/event/tick/LevelTickEvent$Post
+class net/neoforged/neoforge/event/TickEvent$ClientTickEvent -> net/neoforged/neoforge/client/event/ClientTickEvent$Post
+class net/neoforged/neoforge/event/TickEvent$RenderTickEvent -> net/neoforged/neoforge/client/event/RenderFrameEvent$Post
+TickEvent$PlayerTickEvent.player -> net/neoforged/neoforge/event/tick/PlayerTickEvent.getEntity()
+TickEvent$LevelTickEvent.level -> net/neoforged/neoforge/event/tick/LevelTickEvent.getLevel()
+TickEvent$ServerTickEvent.getServer() -> net/neoforged/neoforge/event/tick/ServerTickEvent.getServer()
+class net/neoforged/neoforge/event/entity/living/MobSpawnEvent$FinalizeSpawn -> net/neoforged/neoforge/event/entity/living/FinalizeSpawnEvent
+class net/neoforged/neoforge/event/entity/player/EntityItemPickupEvent -> net/neoforged/neoforge/event/entity/player/ItemEntityPickupEvent$Pre
+class net/neoforged/neoforge/event/entity/player/PlayerEvent$ItemPickupEvent -> net/neoforged/neoforge/event/entity/player/ItemEntityPickupEvent$Post
+class net/neoforged/neoforge/event/entity/living/LivingHurtEvent -> net/neoforged/neoforge/event/entity/living/LivingIncomingDamageEvent
+class net/neoforged/neoforge/event/entity/living/LivingAttackEvent -> net/neoforged/neoforge/event/entity/living/LivingIncomingDamageEvent
+class net/neoforged/neoforge/common/ToolAction -> net/neoforged/neoforge/common/ItemAbility
+class net/neoforged/neoforge/common/ToolActions -> net/neoforged/neoforge/common/ItemAbilities
+class net/neoforged/neoforge/event/level/BlockEvent$BreakEvent -> net/neoforged/neoforge/event/level/block/BreakBlockEvent
+FMLEnvironment.dist -> FMLEnvironment.getDist()
