@@ -141,8 +141,57 @@ class FriendlyByteBuf$Reader -> StreamDecoder
 raw com/mojang/serialization/DataResult.get()Lcom/mojang/datafixers/util/Either; -> shims/Results.get
 raw com/mojang/serialization/DataResult.getOrThrow(ZLjava/util/function/Consumer;)Ljava/lang/Object; -> shims/Results.getOrThrow
 
-# ---------------------------------------------------------------- 1.21
+# 1.20.5: the view
+PoseStack.mulPoseMatrix(Matrix4f) -> PoseStack.mulPose(Matrix4f)
+RenderSystem.getModelViewStack() -> shims/ViewStack.get
+VertexConsumer.normal(Matrix3f, float, float, float) -> shims/Drawing.normal
+Level.dimensionTypeId() -> Level.dimensionTypeRegistration().unwrapKey()
+
+# ---------------------------------------------------------------- 1.21: drawing
 VertexConsumer.endVertex() -> nothing
+VertexConsumer.defaultColor(int, int, int, int) -> nothing
+VertexConsumer.unsetDefaultColor() -> nothing
+VertexConsumer.vertex(float, float, float, float, float, float, float, float, float, int, int, float, float, float) -> shims/Drawing.vertex
+VertexConsumer.putBulkData(PoseStack$Pose, BakedQuad, float, float, float, int, int) -> shims/Drawing.quad(VertexConsumer, PoseStack$Pose, BakedQuad, float, float, float, int, int)
+VertexConsumer.putBulkData(PoseStack$Pose, BakedQuad, float[], float, float, float, int[], int, boolean) -> shims/Drawing.quad(VertexConsumer, PoseStack$Pose, BakedQuad, float[], float, float, float, int[], int, boolean)
+class BufferBuilder$RenderedBuffer -> MeshData
+class BufferBuilder$DrawState -> MeshData$DrawState
+new BufferBuilder(int) -> shims/Drawing.builder(int)
+BufferBuilder.begin(VertexFormat$Mode, VertexFormat) -> shims/Drawing.begin
+BufferBuilder.end() -> shims/Drawing.end
+BufferBuilder.endOrDiscardIfEmpty() -> shims/Drawing.endUnlessEmpty
+BufferBuilder.building() -> shims/Drawing.isBuilding
+BufferBuilder.isCurrentBatchEmpty() -> shims/Drawing.isEmpty(BufferBuilder)
+BufferBuilder.discard() -> shims/Drawing.discard
+BufferBuilder.clear() -> shims/Drawing.discard
+BufferBuilder$RenderedBuffer.isEmpty() -> shims/Drawing.isEmpty(MeshData)
+BufferBuilder$RenderedBuffer.release() -> MeshData.close()
+Tesselator.getBuilder() -> shims/Drawing.builder(Tesselator)
+Tesselator.end() -> shims/Drawing.draw(Tesselator)
+BufferUploader.end(BufferBuilder) -> shims/Drawing.draw(BufferBuilder)
+RenderType.end(BufferBuilder, VertexSorting) -> shims/Drawing.draw(RenderType, BufferBuilder, VertexSorting)
+MultiBufferSource.immediateWithBuffers(Map, BufferBuilder) -> shims/Drawing.source
+convert BufferBuilder -> ByteBufferBuilder: shims/Drawing.bytes(BufferBuilder)
+new VertexFormat(ImmutableMap) -> shims/Drawing.format
+VertexFormat.getIntegerSize() -> shims/Drawing.integers
+VertexFormatElement.getType() -> VertexFormatElement.type()
+VertexFormatElement.getUsage() -> VertexFormatElement.usage()
+VertexFormatElement.getCount() -> VertexFormatElement.count()
+VertexFormatElement.getIndex() -> VertexFormatElement.index()
+VertexFormatElement.getByteSize() -> VertexFormatElement.byteSize()
+DefaultVertexFormat.ELEMENT_POSITION -> VertexFormatElement.POSITION
+DefaultVertexFormat.ELEMENT_COLOR -> VertexFormatElement.COLOR
+DefaultVertexFormat.ELEMENT_UV -> VertexFormatElement.UV
+DefaultVertexFormat.ELEMENT_UV0 -> VertexFormatElement.UV0
+DefaultVertexFormat.ELEMENT_UV1 -> VertexFormatElement.UV1
+DefaultVertexFormat.ELEMENT_UV2 -> VertexFormatElement.UV2
+DefaultVertexFormat.ELEMENT_NORMAL -> VertexFormatElement.NORMAL
+DefaultVertexFormat.POSITION_COLOR_TEX -> DefaultVertexFormat.POSITION_TEX_COLOR
+GameRenderer.getPositionColorTexShader() -> GameRenderer.getPositionTexColorShader()
+GameRenderer.getPositionTexColorNormalShader() -> GameRenderer.getPositionTexColorShader()
+GameRenderer.getPositionTexLightmapColorShader() -> GameRenderer.getPositionColorTexLightmapShader()
+
+# 1.21: everything else
 Minecraft.getFrameTime() -> Minecraft.getTimer().getGameTimeDeltaPartialTick(boolean) | Minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(boolean)
 Minecraft.getDeltaFrameTime() -> Minecraft.getTimer().getRealtimeDeltaTicks() | Minecraft.getDeltaTracker().getRealtimeDeltaTicks()
 Minecraft.getTimer() -> Minecraft.getDeltaTracker()

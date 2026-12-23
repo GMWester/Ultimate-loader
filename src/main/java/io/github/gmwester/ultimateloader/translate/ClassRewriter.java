@@ -687,6 +687,8 @@ public final class ClassRewriter extends Remapper {
             notes.used();
             map(from);
             if (standIns.covers(from)) {
+                Call instead = opcode == INVOKESPECIAL ? null : instead(isStatic, there, from, method, desc, newDesc);
+                if (instead != null) return instead;
                 notes.lost();
                 standIns.usedMethod(from, isStatic, isInterface, method, newDesc);
                 return new Call(opcode, there, method, newDesc, isInterface, false);
@@ -973,7 +975,7 @@ public final class ClassRewriter extends Remapper {
                 String there = map(owner);
                 notes.used();
                 map(from);
-                if (standIns.covers(from)) {
+                if (standIns.covers(from) && (rules == null || !reads || rules.field(from, field, desc).isEmpty())) {
                     notes.lost();
                     standIns.usedField(from, isStatic, field, type);
                     mv.visitFieldInsn(opcode, there, field, type);

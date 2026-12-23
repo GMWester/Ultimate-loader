@@ -86,6 +86,8 @@ final class Shims implements ClassSource {
         private final GameIndex now;
         private final NameMap toHost;
         private final Map<String, Boolean> known = new HashMap<>();
+        /** The last thing that a helper needed and was not there. For whoever writes one. */
+        String lacked;
 
         /**
          * @param now the host's game under Mojang's names, and these helpers
@@ -145,15 +147,33 @@ final class Shims implements ClassSource {
 
         private boolean has(Type type) {
             while (type.getSort() == Type.ARRAY) type = type.getElementType();
-            return type.getSort() != Type.OBJECT || GameIndex.isJavas(type.getInternalName()) || now.get(type.getInternalName()) != null;
+            boolean there = type.getSort() != Type.OBJECT || GameIndex.isJavas(type.getInternalName()) || now.get(type.getInternalName()) != null;
+            if (!there) lacked = type.getInternalName();
+            return there;
         }
 
         private boolean has(String owner, String name, String desc, boolean isStatic) {
             if (owner.charAt(0) == '[' || GameIndex.isJavas(owner)) return true;
-            if (owner.startsWith(PLACE)) return !desc.startsWith("(") || works(owner, name, desc) || !classes.containsKey(owner);
-            if (now.get(owner) == null) return false;
-            MemberInfo member = desc.startsWith("(") ? now.method(owner, name, desc) : now.field(owner, name, desc);
-            return member != null && member.desc.equals(desc) && member.isStatic() == isStatic;
+            if (owner.startsWith(PLACE)) {
+                if (!desc.startsWith("(") || !classes.containsKey(owner)) return true;
+                for (MethodNode method : node(owner).methods) {
+                    if (method.name.equals(name) && method.desc.equals(desc)) return works(owner, name, desc);
+                }
+                return inherited(owner, name, desc) != null;
+            }
+            MemberInfo member = now.get(owner) == null ? null : desc.startsWith("(") ? now.method(owner, name, desc) : now.field(owner, name, desc);
+            boolean there = member != null && member.desc.equals(desc) && member.isStatic() == isStatic;
+            if (!there) lacked = owner + "." + name + desc;
+            return there;
+        }
+
+        /** The method of the game that a helper's own class has from its parents, or takes the place of. */
+        private MemberInfo inherited(String owner, String name, String desc) {
+            for (ClassInfo above : now.lineage(owner)) {
+                MemberInfo method = above.name.startsWith(PLACE) ? null : above.methods.get(name + desc);
+                if (method != null) return method;
+            }
+            return null;
         }
 
         /** The class as others will see it once it is in place. */
@@ -194,8 +214,9 @@ final class Shims implements ClassSource {
 
                 @Override
                 public String mapMethodName(String owner, String method, String desc) {
-                    if (owner.startsWith(PLACE) || owner.charAt(0) == '[' || GameIndex.isJavas(owner) || method.startsWith("<")) return method;
-                    MemberInfo declared = now.method(owner, method, desc);
+                    if (owner.charAt(0) == '[' || GameIndex.isJavas(owner) || method.startsWith("<")) return method;
+                    MemberInfo declared = owner.startsWith(PLACE) ? inherited(owner, method, desc) : now.method(owner, method, desc);
+                    if (declared == null && owner.startsWith(PLACE)) return method;
                     Target there = toHost.method(declared == null ? owner : declared.owner.name, method, desc);
                     return there == null ? method : there.name;
                 }

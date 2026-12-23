@@ -68,7 +68,7 @@ public final class Rules {
                 + "java/util/Random java/util/function/Function java/util/function/BiFunction java/util/function/Supplier java/util/function/Consumer "
                 + "java/util/function/BiConsumer java/util/function/Predicate java/util/function/UnaryOperator java/util/concurrent/Executor "
                 + "java/util/concurrent/CompletableFuture java/io/File java/nio/file/Path com/google/gson/JsonObject com/google/gson/JsonElement "
-                + "com/mojang/authlib/GameProfile com/mojang/brigadier/CommandDispatcher com/mojang/brigadier/context/CommandContext").split(" ")) {
+                + "com/google/common/collect/ImmutableMap com/google/common/collect/ImmutableList com/mojang/authlib/GameProfile com/mojang/brigadier/CommandDispatcher com/mojang/brigadier/context/CommandContext").split(" ")) {
             KNOWN.put(type.substring(type.lastIndexOf('/') + 1), type);
         }
     }
@@ -99,6 +99,11 @@ public final class Rules {
     }
 
     private Rules() {}
+
+    /** How many of them take part between these two games. */
+    int count() {
+        return classes.size() + members.size() + conversions.size() + guarded.size() + duties.size() + successors.size() + defaults.size();
+    }
 
     /** The rules inside this loader. */
     static String shipped() {
@@ -208,15 +213,24 @@ public final class Rules {
         return map;
     }
 
-    /** Finds a class by its short name, or by the end of its path when the short name is not enough. Null when it is not there. */
+    /**
+     * Finds a class by its short name, or by the end of its path when the short name is not enough. The game's own
+     * classes come before those of libraries. Null when it is not there, or when it is not clear which one is meant.
+     */
     private static String find(String name, Map<String, List<String>> byShortName) {
         String found = null;
+        int several = 0;
         for (String full : byShortName.getOrDefault(name.substring(name.lastIndexOf('/') + 1), Collections.<String>emptyList())) {
             if (!full.equals(name) && !full.endsWith("/" + name)) continue;
-            if (found != null) return null;
+            if (found != null && isGame(found) && !isGame(full)) continue;
+            several = found == null || !isGame(found) && isGame(full) ? 1 : several + 1;
             found = full;
         }
-        return found;
+        return several == 1 ? found : null;
+    }
+
+    private static boolean isGame(String name) {
+        return name.startsWith("net/minecraft/") || name.startsWith("com/mojang/");
     }
 
     private void cls(String from, String to, Map<String, List<String>> oldShort, NameMap toOld, Set<String> newNames, Map<String, List<String>> newShort, NameMap toNew) {

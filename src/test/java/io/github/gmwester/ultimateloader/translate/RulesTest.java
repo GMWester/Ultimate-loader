@@ -140,6 +140,52 @@ class RulesTest {
     }
 
     @Test
+    void aHelperCanBeOfTheGamesOwnKind() throws Exception {
+        // The host runs with other names than Mojang's, and the helper takes the place of one of its methods.
+        String[] before = {"package g; public class Pen { public static Pen shared() { return null; } public Pen draw(int n) { return this; } public String end() { return null; } }"};
+        String[] mojang = {"package g; public class Pen { protected String line = \"\"; public Pen draw(int n) { line += n; return this; } public String line() { return line; } public static String use(Pen p) { return p.draw(5).line(); } }"};
+        String[] host = {mojang[0].replace("draw", "m_1_").replace("line()", "m_2_()").replace("line", "f_3_").replace("use", "m_4_")};
+        String place = "package io.github.gmwester.ultimateloader.shims; ";
+        Shims shims = new Shims(Sources.compile(Sources.compile(mojang), place + "public class Again extends g.Pen { static Again one = new Again(); public static g.Pen shared() { return one; }"
+                + " @Override public g.Pen draw(int n) { super.draw(n * 2); return this; } public static String end(g.Pen p) { return g.Pen.use(p) + p.line(); } }"));
+        Map<String, byte[]> old = Sources.compile(before);
+        Map<String, byte[]> now = Sources.compile(host);
+        GameIndex from = new GameIndex(new JarSet(Jars.write(dir.resolve("o.jar"), Sources.entries(old))));
+        GameIndex to = new GameIndex(new JarSet(Jars.write(dir.resolve("n.jar"), Sources.entries(now))));
+        GameIndex known = new GameIndex(new JarSet(Jars.write(dir.resolve("m.jar"), Sources.entries(Sources.compile(mojang)))));
+        io.github.gmwester.ultimateloader.link.NameMap names = new io.github.gmwester.ultimateloader.link.NameMap() {
+            @Override
+            public String cls(String name) {
+                return name;
+            }
+
+            @Override
+            public io.github.gmwester.ultimateloader.link.Target field(String owner, String name, String desc) {
+                return new io.github.gmwester.ultimateloader.link.Target(owner, name, desc);
+            }
+
+            @Override
+            public io.github.gmwester.ultimateloader.link.Target method(String owner, String name, String desc) {
+                String there = name.equals("draw") ? "m_1_" : name.equals("line") ? "m_2_" : name.equals("use") ? "m_4_" : name;
+                return new io.github.gmwester.ultimateloader.link.Target(owner, there, desc);
+            }
+        };
+        Rules rules = Rules.parse("Pen.shared() -> shims/Again.shared\nPen.end() -> shims/Again.end(Pen)\n", shims, old.keySet(), from, new Chain(), now.keySet(), known, names);
+        Map<String, byte[]> all = new HashMap<>(now);
+        all.putAll(new ClassRewriter("t", names, from, to, new Notes()).rules(rules).rewrite(
+                Sources.compile(old, "public class Mod { public static Object run() { g.Pen p = g.Pen.shared(); p.draw(1); return p.end(); } }")).classes);
+        assertEquals("210210", Sources.loader(all).loadClass("Mod").getMethod("run").invoke(null));
+    }
+
+    @Test
+    void theGamesOwnClassIsMeantWhenALibraryHasOneOfTheSameName() throws Exception {
+        String library = "package lib; public class Text { public static String of(String s) { return \"library\"; } }";
+        assertEquals("game", play(new String[] {"package net.minecraft.a; public class Old { public static int N = 1; public static String of(String s) { return s; } }", library},
+                new String[] {"package net.minecraft.a; public class Text { public static int M = 2; public static String of(String s) { return \"game\"; } }", library}, "Old.of(String) -> Text.of(String)\nOld.N -> Text.M\n",
+                "public class Mod { public static Object run() { return net.minecraft.a.Old.N == 2 ? net.minecraft.a.Old.of(\"\") : null; } }"));
+    }
+
+    @Test
     void wholeClassesAndNewDuties() throws Exception {
         String[] before = {"package g; public class Lazy { public static Lazy of(java.util.function.Supplier s) { return null; } public Object get() { return null; } }",
                 "package g; public interface Recipe { String json(); }", "package g; public class Game { public static String use(Recipe r) { return r.json(); } }"};
