@@ -1,6 +1,6 @@
 package io.github.gmwester.ultimateloader.shims;
 
-import java.util.Optional;
+import net.neoforged.fml.DeferredWorkQueue;
 
 /** A step of starting the game. Until 1.20.4 mods put work into its queue. */
 public final class LoadingStage {
@@ -12,7 +12,7 @@ public final class LoadingStage {
         return ANY;
     }
 
-    public Optional<WorkQueue> getDeferredWorkQueue() {
-        return Optional.of(WorkQueue.ONLY);
+    public DeferredWorkQueue getDeferredWorkQueue() {
+        return WorkQueue.ONLY;
     }
 }

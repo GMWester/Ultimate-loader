@@ -26,6 +26,11 @@ final class ForgeMetadata {
 
     /** @param nested paths of the jars inside that are still there */
     static void write(Host host, ModInfo mod, Map<String, byte[]> files, List<String> nested) {
+        byte[] says = files.get("META-INF/MANIFEST.MF");
+        if (says != null && new String(says, StandardCharsets.UTF_8).matches("(?s).*FMLModType: *(?:GAME)?LIBRARY\\b.*") && !mod.source.endsWith(".toml")) {
+            jars(files, nested); // no mod itself, only a box for others
+            return;
+        }
         boolean named = host.loader == Loader.NEOFORGE && host.game.atLeast("1.20.5");
         byte[] old = files.get(mod.source);
         Map<String, Object> toml = old != null && mod.source.endsWith(".toml") ? Toml.parse(new String(old, StandardCharsets.UTF_8)) : fromInfo(mod);

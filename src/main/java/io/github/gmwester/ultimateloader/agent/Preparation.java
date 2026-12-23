@@ -84,19 +84,23 @@ public final class Preparation {
         Report report = new Report(Main.version(), host);
         List<Decision> decisions = Planner.plan(host, read(source));
         Path helper = null;
+        Twins twins = new Twins();
         Translations translations;
         do {
             if (helper == null && host.loader.isFabricLike() && needsFabricApi(decisions)) {
                 helper = fabricApi(host, report);
                 if (helper != null) ModsFolder.place(helper, folder.resolve(helper.getFileName().toString()));
             }
+            twins.find(host, decisions);
             List<ModFile> asIs = asIs(decisions);
             if (helper != null) asIs.add(ModReader.read(helper));
+            asIs.addAll(twins.found.values());
             translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
         } while (lookAgain(decisions, translations::realVersion));
         List<ModFile> all = new ArrayList<>();
         for (Decision decision : decisions) all.add(decision.file());
         translations.among(all);
+        for (ModFile twin : twins.found.values()) ModsFolder.place(twin.path(), folder.resolve(twin.path().getFileName().toString()));
         LastStart last = LastStart.of(host);
         last.learn(decisions);
         last.leaveOut(decisions);

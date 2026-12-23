@@ -582,11 +582,37 @@ client/rendering/v1/BlockRenderLayerMap.putBlock -> nothing
 client/rendering/v1/BlockRenderLayerMap.putBlocks -> nothing
 
 # ---------------------------------------------------------------- Forge and NeoForge
+# NeoForge's loader has an instance since 1.21.9
+FMLLoader.getDist() -> FMLLoader.getCurrent().getDist()
+FMLLoader.versionInfo() -> FMLLoader.getCurrent().getVersionInfo()
+FMLLoader.getGamePath() -> FMLLoader.getCurrent().getGameDir()
+FMLLoader.isProduction() -> FMLLoader.getCurrent().isProduction()
+FMLLoader.getLoadingModList() -> FMLLoader.getCurrent().getLoadingModList()
+LoadingModList.get() -> FMLLoader.getCurrent().getLoadingModList()
+FMLEnvironment.dist -> FMLEnvironment.getDist()
+FMLEnvironment.production -> FMLEnvironment.isProduction()
+# Reloading resources, since 1.21.4
+class AddReloadListenerEvent -> AddServerReloadListenersEvent
+class RegisterClientReloadListenersEvent -> AddClientReloadListenersEvent
+AddReloadListenerEvent.addListener(PreparableReloadListener) -> shims/Reloads.add(AddServerReloadListenersEvent, PreparableReloadListener)
+RegisterClientReloadListenersEvent.registerReloadListener(PreparableReloadListener) -> shims/Reloads.add(AddClientReloadListenersEvent, PreparableReloadListener)
+# What is drawn over the game is called HUD since 26.4
+class RegisterGuiLayersEvent -> RegisterHudLayersEvent
+class RenderGuiLayerEvent -> RenderHudLayerEvent
+class RenderGuiLayerEvent$Pre -> RenderHudLayerEvent$Pre
+class RenderGuiLayerEvent$Post -> RenderHudLayerEvent$Post
+class RenderGuiEvent -> RenderHudEvent
+class RenderGuiEvent$Pre -> RenderHudEvent$Pre
+class RenderGuiEvent$Post -> RenderHudEvent$Post
+class CustomizeGuiOverlayEvent -> CustomizeHudOverlayEvent
+class CustomizeGuiOverlayEvent$Chat -> CustomizeHudOverlayEvent$Chat
+class CustomizeGuiOverlayEvent$BossEventProgress -> CustomizeHudOverlayEvent$BossEventProgress
+class net/neoforged/neoforge/client/gui/GuiLayer -> net/neoforged/neoforge/client/gui/HudLayer
+class VanillaGuiLayers -> VanillaHudLayers
+class net/neoforged/neoforge/client/event/RegisterColorHandlersEvent$Block -> net/neoforged/neoforge/client/event/RegisterColorHandlersEvent$BlockTintSources
 # Work that mods put off until it can be done one after the other, until 1.20.4
 class net/neoforged/fml/ModLoadingStage -> shims/LoadingStage
 class net/minecraftforge/fml/ModLoadingStage -> shims/LoadingStage
-class net/neoforged/fml/DeferredWorkQueue -> shims/WorkQueue
-class net/minecraftforge/fml/DeferredWorkQueue -> shims/WorkQueue
 default shims/LoadingStage -> shims/LoadingStage.any()
 net/neoforged/fml/ModLoadingStage.CONSTRUCT -> shims/LoadingStage.any()
 net/neoforged/fml/ModLoadingStage.COMMON_SETUP -> shims/LoadingStage.any()

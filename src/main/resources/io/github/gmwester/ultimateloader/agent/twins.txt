@@ -1,0 +1,5 @@
+# Mods that only make other mods possible, such as a programming language. They sit deep inside their loader, and their authors
+# publish a build for every version, which is better than any translation. The id of the mod, and its project on Modrinth.
+kotlinforforge          kotlin-for-forge
+klf                     kotlin-lang-forge
+fabric-language-kotlin  fabric-language-kotlin
