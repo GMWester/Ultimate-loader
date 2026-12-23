@@ -51,6 +51,26 @@ class LoaderApiTest {
                 jars.stream().map(p -> p.getFileName().toString()).collect(Collectors.toList()).toString());
     }
 
+    /** Forge 1.17 to 1.20.4 only has the installer know some of its own parts, among them what marks a class as a mod. */
+    @Test
+    void someVersionsNamePartsInAnotherPlace() throws Exception {
+        String site = dir.toUri() + "site/";
+        Path folder = dir.resolve("site/net/minecraftforge/forge");
+        Files.createDirectories(folder);
+        Files.write(folder.resolve("maven-metadata.xml"), "<version>1.20.1-47.4.32</version>".getBytes(StandardCharsets.UTF_8));
+        Jars.write(folder.resolve("1.20.1-47.4.32/forge-1.20.1-47.4.32-universal.jar"), "a", "");
+        Jars.write(folder.resolve("1.20.1-47.4.32/forge-1.20.1-47.4.32-installer.jar"),
+                "version.json", "{\"libraries\":[{\"name\":\"net.minecraftforge:eventbus:6.0.5\"}]}",
+                "install_profile.json", "{\"libraries\":[{\"name\":\"net.minecraftforge:eventbus:6.0.5\"},{\"name\":\"net.minecraftforge:forge:1.20.1-47.4.32:universal\"},{\"name\":\"net.minecraftforge:fmlcore:1.20.1-47.4.32\"},"
+                        + "{\"name\":\"net.minecraftforge:javafmllanguage:1.20.1-47.4.32\"}]}");
+        for (String part : new String[] {"eventbus/6.0.5/eventbus-6.0.5", "fmlcore/1.20.1-47.4.32/fmlcore-1.20.1-47.4.32", "javafmllanguage/1.20.1-47.4.32/javafmllanguage-1.20.1-47.4.32"}) {
+            Jars.write(dir.resolve("site/net/minecraftforge/" + part + ".jar"), "a", "");
+        }
+        List<Path> jars = new LoaderApi(new Fetcher(dir.resolve("cache")), site, site).jars(Loader.FORGE, McVersion.parse("1.20.1"));
+        assertEquals("[forge-1.20.1-47.4.32-universal.jar, eventbus-6.0.5.jar, fmlcore-1.20.1-47.4.32.jar, javafmllanguage-1.20.1-47.4.32.jar]",
+                jars.stream().map(p -> p.getFileName().toString()).collect(Collectors.toList()).toString());
+    }
+
     @Test
     void oldForgeIsOneFile() throws Exception {
         String site = dir.toUri() + "site/";

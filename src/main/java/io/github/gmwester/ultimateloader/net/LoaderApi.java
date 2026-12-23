@@ -10,8 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -70,14 +73,19 @@ public final class LoaderApi {
         return jars;
     }
 
-    private static List<String> parts(Path installer, String what) throws MissingData {
-        List<String> parts = new ArrayList<>();
+    private static Set<String> parts(Path installer, String what) throws MissingData {
+        Set<String> parts = new LinkedHashSet<>();
         try (ZipFile zip = new ZipFile(installer.toFile())) {
-            ZipEntry entry = zip.getEntry("version.json");
-            try (InputStream in = zip.getInputStream(entry)) {
-                for (Object library : (List<?>) Json.parseObject(new String(Files2.readAll(in), StandardCharsets.UTF_8)).get("libraries")) {
-                    String name = String.valueOf(((Map<?, ?>) library).get("name")).replaceAll("@jar$", "");
-                    if (PARTS.matcher(name).matches()) parts.add(name);
+            // Forge 1.17 to 1.20.4 finds some of its own files without having them in the first list.
+            for (String file : new String[] {"version.json", "install_profile.json"}) {
+                ZipEntry entry = zip.getEntry(file);
+                if (entry == null && !file.equals("version.json")) continue;
+                try (InputStream in = zip.getInputStream(entry)) {
+                    Object libraries = Json.parseObject(new String(Files2.readAll(in), StandardCharsets.UTF_8)).get("libraries");
+                    for (Object library : libraries instanceof List ? (List<?>) libraries : Collections.emptyList()) {
+                        String name = String.valueOf(((Map<?, ?>) library).get("name")).replaceAll("@jar$", "");
+                        if (PARTS.matcher(name).matches()) parts.add(name);
+                    }
                 }
             }
             return parts;

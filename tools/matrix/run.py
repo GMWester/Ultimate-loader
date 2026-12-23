@@ -49,10 +49,10 @@ LOADER_JAR = loader_jar()
 
 
 def start(loader, game, mods, seconds=90, agent=True, java=None, port=None, extra=(), commands=(), keep=None):
-    """Returns a dict: ok, why, log, report. A server that says "Done" and then stops cleanly is ok."""
+    """Returns a dict: ok, why, log, report, started. A server that says "Done" and then stops cleanly is ok. "started" are the classes that were put to use."""
     installed = games.install(loader, game)
     if installed is None:
-        return {"ok": None, "why": "no such loader for this version", "log": "", "report": None}
+        return {"ok": None, "why": "no such loader for this version", "log": "", "report": None, "started": set()}
     base, java_version, version, command = installed
     folder = Path(keep) if keep else Path(tempfile.mkdtemp(prefix=f"{loader}-{game}-", dir=games.WORK / "runs"))
     if keep:
@@ -70,6 +70,10 @@ def start(loader, game, mods, seconds=90, agent=True, java=None, port=None, extr
     port = port or 20000 + (os.getpid() * 7 + int(time.time() * 1000)) % 30000
     (folder / "server.properties").write_text(SETTINGS.format(port=port, flat=flat))
     home = games.JAVA[java or java_version]
+    # Java itself says which classes were put to use. That does not depend on what any loader claims.
+    used = folder / "used-classes.txt"
+    extra = [*extra, *(["-XX:+UnlockDiagnosticVMOptions", "-XX:+TraceClassLoading", "-XX:+LogVMOutput", "-XX:-DisplayVMOutput", f"-XX:LogFile={used}"]
+                       if (java or java_version) == 8 else [f"-Xlog:class+init=info:file={used}:none:filecount=0"])]
     arguments = [f"{home}/bin/java", "-Xmx1200M", "-Xms256M", "-Dultimateloader.cache=" + str(games.WORK / "loader-cache"), *extra]
     if agent:
         arguments.append(f"-javaagent:{LOADER_JAR}")
@@ -100,7 +104,11 @@ def start(loader, game, mods, seconds=90, agent=True, java=None, port=None, extr
         why = cause(text)
     report_file = folder / "ultimate-loader/report.json"
     report = json.loads(report_file.read_text()) if report_file.exists() else None
-    return {"ok": done_at is not None and not why, "why": why, "seconds": round(done_at or 0, 1), "log": text, "report": report,
+    started = set()
+    if used.exists():
+        started = {name.replace("/", ".") for name in re.findall(r"(?:Initializing '|\[Loaded )([\w/.$]+)", used.read_text(errors="replace"))}
+        used.unlink()
+    return {"started": started, "ok": done_at is not None and not why, "why": why, "seconds": round(done_at or 0, 1), "log": text, "report": report,
             "folder": str(folder), "loaderVersion": version}
 
 

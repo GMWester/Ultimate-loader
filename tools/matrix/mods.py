@@ -2,6 +2,7 @@
 import json
 import sys
 import urllib.parse
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import games
@@ -53,6 +54,27 @@ def needs(version, loader, game, seen=None):
         seen[project] = file_of(found)
         needs(found, loader, game, seen)
     return seen
+
+
+def start_classes(file, loader):
+    """The classes a loader calls to start a mod on a server. None are needed by mods that only have data or changes to the game."""
+    found = set()
+    with zipfile.ZipFile(file) as jar:
+        names = set(jar.namelist())
+        if loader in ("fabric", "quilt"):
+            about = "quilt.mod.json" if loader == "quilt" and "quilt.mod.json" in names else "fabric.mod.json"
+            info = json.loads(jar.read(about).decode("utf-8", "replace"), strict=False)
+            points = info.get("quilt_loader", info).get("entrypoints", {})
+            for kind in ("main", "server", "init", "server_init"):
+                listed = points.get(kind, [])
+                for point in listed if isinstance(listed, list) else [listed]:
+                    text = point if isinstance(point, str) else point["value"]
+                    found.add(text.split("::")[0].replace("/", "."))
+        else:
+            for name in names:
+                if name.endswith(".class") and any(mark in jar.read(name) for mark in (b"Lnet/minecraftforge/fml/common/Mod;", b"Lnet/neoforged/fml/common/Mod;", b"Lcpw/mods/fml/common/Mod;")):
+                    found.add(name[:-6].replace("/", "."))
+    return found
 
 
 if __name__ == "__main__":

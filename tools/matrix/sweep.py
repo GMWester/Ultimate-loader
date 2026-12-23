@@ -32,8 +32,11 @@ def one(slug, version, source, target, seconds, commands=()):
         outcome = {"native": "native", "translated": "runs", "partial": "runs, parts missing"}.get(status, status)
         # The loader keeps the game going when a mod's own start code fails. That is not a mod that works.
         failed = re.findall(r"\[Ultimate Loader\] (.* could not be started \(.*\)|.* failed in .*(?:onInitialize\w*|<init>|<clinit>))", began["log"])
+        wanted = mods.start_classes(files[0], source[0])
         if failed:
             outcome, began["why"] = "does not start", "; ".join(failed)
+        elif status != "skipped" and wanted and not wanted & began["started"]:
+            outcome, began["why"] = "never started", "nothing called " + ", ".join(sorted(wanted))
     share = re.search(r"About (\d+)%", "; ".join(own["notes"] if own else []))
     return {**result, "outcome": outcome, "share": int(share.group(1)) if share else 100 if own and status != "skipped" else 0, "why": began["why"] or "; ".join(own["notes"] if own else []), "folder": began.get("folder"),
             "version": version["version_number"], "seconds": began.get("seconds")}
