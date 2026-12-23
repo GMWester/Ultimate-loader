@@ -174,7 +174,7 @@ public final class ModTranslator {
             for (ModInfo identity : file.identities()) {
                 if (mod == null || identity.loader == outer.loader) mod = identity;
             }
-            if (mod == null) return content;
+            if (mod == null) return isKnown(in) ? null : content;
             if (present.contains(mod.id)) return null;
             result.inside.add(mod.id);
             result.inside.addAll(mod.provides);
@@ -184,6 +184,17 @@ public final class ModTranslator {
             Files.deleteIfExists(in);
             Files.deleteIfExists(out);
         }
+    }
+
+    /** Whether the host has a library already. Forge and NeoForge refuse to start with a second copy. */
+    private boolean isKnown(Path library) {
+        if (!host.loader.isForgeLike()) return false;
+        try (io.github.gmwester.ultimateloader.game.JarSet jar = new io.github.gmwester.ultimateloader.game.JarSet(library)) {
+            for (String name : jar.names()) {
+                if (name.contains("/") && !name.endsWith("package-info") && game.get(name) != null && !GameIndex.isJavas(name)) return true;
+            }
+        }
+        return false;
     }
 
     /** What the mod says about itself, without the parts that tie it to its old game. */

@@ -78,6 +78,7 @@ final class MixinRewriter {
     private final Set<String> lost = new HashSet<>();
     /** Methods of mixins that read a field which has become something else. By class, with their shape. */
     private final Map<String, Set<String>> hollow = new HashMap<>();
+    private final Map<String, ClassNode> helpers = new HashMap<>();
     /** Fabric's version of Mixin lets handlers into places where the original does not. */
     private final boolean interfaces;
     private final boolean constructors;
@@ -212,9 +213,28 @@ final class MixinRewriter {
     /** Whether a handler treats something of the game as if it had one of the lost interfaces. */
     private boolean needsLost(ClassNode node, MethodNode method) {
         if (hollow.getOrDefault(node.name, Collections.<String>emptySet()).contains(method.name + method.desc)) return true;
-        if (lost.isEmpty()) return false;
+        return !lost.isEmpty() && relies(method, new HashSet<String>());
+    }
+
+    /** Whether code treats something as one of the lost interfaces, or calls code of the mod that does. */
+    private boolean relies(MethodNode method, Set<String> seen) {
         for (AbstractInsnNode insn : method.instructions) {
             if (insn instanceof TypeInsnNode && insn.getOpcode() == CHECKCAST && lost.contains(((TypeInsnNode) insn).desc)) return true;
+            if (!(insn instanceof MethodInsnNode)) continue;
+            MethodInsnNode call = (MethodInsnNode) insn;
+            if (lost.contains(call.owner)) return true;
+            for (Type type : Type.getArgumentTypes(call.desc)) {
+                if (type.getSort() == Type.OBJECT && lost.contains(type.getInternalName())) return true;
+            }
+            if (call.getOpcode() != INVOKESTATIC || !result.classes.containsKey(call.owner) || !seen.add(call.owner + "." + call.name + call.desc)) continue;
+            ClassNode helper = helpers.computeIfAbsent(call.owner, name -> {
+                ClassNode node = new ClassNode();
+                new ClassReader(result.classes.get(name)).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                return node;
+            });
+            for (MethodNode called : helper.methods) {
+                if (called.name.equals(call.name) && called.desc.equals(call.desc) && relies(called, seen)) return true;
+            }
         }
         return false;
     }

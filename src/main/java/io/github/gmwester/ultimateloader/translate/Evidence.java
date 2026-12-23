@@ -3,6 +3,7 @@ package io.github.gmwester.ultimateloader.translate;
 import io.github.gmwester.ultimateloader.game.ClassInfo;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
+import io.github.gmwester.ultimateloader.game.MemberInfo;
 import io.github.gmwester.ultimateloader.link.NameMap;
 import io.github.gmwester.ultimateloader.link.Target;
 import java.io.IOException;
@@ -17,6 +18,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
 
 /** Finds out what a mod really uses. Many say they work with every later version, and few do. */
 public final class Evidence {
@@ -37,6 +39,11 @@ public final class Evidence {
      *     other side has is no sign of a wrong version.
      */
     public static Set<String> missing(Path jar, GameIndex host, Predicate<String> exists) {
+        return missing(jar, host, exists, java.util.Collections.<String>emptySet());
+    }
+
+    /** @param open what the mod has opened by itself, as {@code owner.field} or {@code owner.method(desc)} */
+    public static Set<String> missing(Path jar, GameIndex host, Predicate<String> exists, Set<String> open) {
         Set<String> missing = new TreeSet<>();
         try (JarSet mod = new JarSet(jar)) {
             GameIndex all = new GameIndex(mod, host.asSource());
@@ -63,9 +70,9 @@ public final class Evidence {
                         continue;
                     }
                     if (!all.isComplete(owner)) continue;
-                    if ((tag == FIELD ? all.field(owner, member, desc) : all.method(owner, member, desc)) == null) {
-                        missing.add(outside + "." + member + (tag == FIELD ? "" : desc));
-                    }
+                    MemberInfo found = tag == FIELD ? all.field(owner, member, desc) : all.method(owner, member, desc);
+                    String what = member + (tag == FIELD ? "" : desc);
+                    if (found == null || isClosed(found, name) && !open.contains(found.owner.name + "." + what)) missing.add(outside + "." + what);
                 }
             }
         }
@@ -132,6 +139,23 @@ public final class Evidence {
             }
         }
         return ids;
+    }
+
+    private static boolean isClosed(MemberInfo member, String from) {
+        if (member.isPublic() || (member.access & Opcodes.ACC_PROTECTED) != 0 || !isGames(member.owner.name)) return false;
+        String here = from.substring(0, from.lastIndexOf('/') + 1);
+        return member.isPrivate() || !member.owner.name.startsWith(here) || member.owner.name.indexOf('/', here.length()) >= 0;
+    }
+
+    /** The parts of the game a mod opens for itself, going by its access widener or access transformer. */
+    public static Set<String> opened(Path jar, io.github.gmwester.ultimateloader.mod.ModInfo mod) throws IOException {
+        if (mod.accessRules == null) return java.util.Collections.emptySet();
+        Map<String, byte[]> others = new HashMap<>();
+        ModTranslator.read(jar, new HashMap<>(), others);
+        byte[] rules = others.get(mod.accessRules);
+        if (rules == null) return java.util.Collections.emptySet();
+        String text = new String(rules, java.nio.charset.StandardCharsets.UTF_8);
+        return mod.loader.isFabricLike() ? AccessRules.widener(text, new Unchanged()) : AccessRules.transformer(text, new Unchanged());
     }
 
     private static String utf8(ClassReader reader, int at) {

@@ -242,6 +242,34 @@ FMLJavaModLoadingContext.get() -> net/neoforged/fml/ModLoadingContext.get()
 FMLJavaModLoadingContext.getModEventBus() -> net/neoforged/fml/ModLoadingContext.getActiveContainer().getEventBus()
 ModLoadingContext.registerConfig -> net/neoforged/fml/ModLoadingContext.getActiveContainer().registerConfig
 class net/minecraftforge/registries/IForgeRegistry -> net/minecraft/core/Registry
+ForgeRegistries.BLOCKS -> BuiltInRegistries.BLOCK
+ForgeRegistries.FLUIDS -> BuiltInRegistries.FLUID
+ForgeRegistries.ITEMS -> BuiltInRegistries.ITEM
+ForgeRegistries.MOB_EFFECTS -> BuiltInRegistries.MOB_EFFECT
+ForgeRegistries.SOUND_EVENTS -> BuiltInRegistries.SOUND_EVENT
+ForgeRegistries.POTIONS -> BuiltInRegistries.POTION
+ForgeRegistries.ENTITY_TYPES -> BuiltInRegistries.ENTITY_TYPE
+ForgeRegistries.BLOCK_ENTITY_TYPES -> BuiltInRegistries.BLOCK_ENTITY_TYPE
+ForgeRegistries.PARTICLE_TYPES -> BuiltInRegistries.PARTICLE_TYPE
+ForgeRegistries.MENU_TYPES -> BuiltInRegistries.MENU
+ForgeRegistries.RECIPE_TYPES -> BuiltInRegistries.RECIPE_TYPE
+ForgeRegistries.RECIPE_SERIALIZERS -> BuiltInRegistries.RECIPE_SERIALIZER
+ForgeRegistries.ATTRIBUTES -> BuiltInRegistries.ATTRIBUTE
+ForgeRegistries.STAT_TYPES -> BuiltInRegistries.STAT_TYPE
+ForgeRegistries.COMMAND_ARGUMENT_TYPES -> BuiltInRegistries.COMMAND_ARGUMENT_TYPE
+ForgeRegistries.VILLAGER_PROFESSIONS -> BuiltInRegistries.VILLAGER_PROFESSION
+ForgeRegistries.POI_TYPES -> BuiltInRegistries.POINT_OF_INTEREST_TYPE
+ForgeRegistries.MEMORY_MODULE_TYPES -> BuiltInRegistries.MEMORY_MODULE_TYPE
+ForgeRegistries.SENSOR_TYPES -> BuiltInRegistries.SENSOR_TYPE
+ForgeRegistries.SCHEDULES -> BuiltInRegistries.SCHEDULE
+ForgeRegistries.ACTIVITIES -> BuiltInRegistries.ACTIVITY
+ForgeRegistries.WORLD_CARVERS -> BuiltInRegistries.CARVER
+ForgeRegistries.FEATURES -> BuiltInRegistries.FEATURE
+ForgeRegistries.CHUNK_STATUS -> BuiltInRegistries.CHUNK_STATUS
+ForgeRegistries.BLOCK_STATE_PROVIDER_TYPES -> BuiltInRegistries.BLOCKSTATE_PROVIDER_TYPE
+ForgeRegistries.FOLIAGE_PLACER_TYPES -> BuiltInRegistries.FOLIAGE_PLACER_TYPE
+ForgeRegistries.TREE_DECORATOR_TYPES -> BuiltInRegistries.TREE_DECORATOR_TYPE
+IForgeRegistry.register(ResourceLocation, Object) -> Registry.register(Registry, ResourceLocation, Object) | Registry.register(Registry, Identifier, Object)
 IForgeRegistry.getValue(ResourceLocation) -> Registry.getValue(ResourceLocation) | Registry.getValue(Identifier) | Registry.get(ResourceLocation)
 IForgeRegistry.getKey(Object) -> Registry.getKey(Object)
 IForgeRegistry.getResourceKey(Object) -> Registry.getResourceKey(Object)

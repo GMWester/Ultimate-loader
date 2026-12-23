@@ -239,7 +239,8 @@ final class Translations {
         try {
             if (Files.isRegularFile(known)) return McVersion.parse(new String(Files.readAllBytes(known), StandardCharsets.UTF_8).trim());
             Namespace names = Universe.namesAtRuntime(host.loader, host.game);
-            Set<String> missing = Evidence.missing(decision.file().path(), game(), name -> universe.has(host.game, names, name));
+            Set<String> missing = Evidence.missing(decision.file().path(), game(), name -> universe.has(host.game, names, name),
+                    Evidence.opened(decision.file().path(), mod));
             List<String> mixins = new ArrayList<>();
             for (ModInfo.MixinFile config : mod.mixins) mixins.add(config.file);
             boolean fits = missing.isEmpty() && Evidence.mixinsFit(decision.file().path(), mixins, game());

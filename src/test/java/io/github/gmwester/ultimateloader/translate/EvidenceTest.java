@@ -62,4 +62,16 @@ class EvidenceTest {
                 "package m; public class M { int m_ok() { return 1; } int a(net.minecraft.Item c) { c.m_1_(); c.func_2_a_(); return c.f_7_ + c.field_8_b; } }")));
         assertEquals(new HashSet<>(Arrays.asList("m_1_", "f_7_", "func_2_a_", "field_8_b")), Evidence.srgIds(mod));
     }
+
+    @Test
+    void whatTheGameHasClosedIsAsGoodAsGone() throws Exception {
+        String[] open = {"package net.minecraft; public class Id { public Id(String s) {} public int n; protected void p() {} }"};
+        Path mod = Jars.write(dir.resolve("mod.jar"), Sources.entries(Sources.compile(Sources.compile(open),
+                "package m; public class M extends net.minecraft.Id { M() { super(null); p(); } static int a() { return new net.minecraft.Id(\"x\").n; } }")));
+        GameIndex closed = new GameIndex(new JarSet(Jars.write(dir.resolve("new.jar"), Sources.entries(Sources.compile(
+                "package net.minecraft; public class Id { private Id(String s) {} private int n; protected void p() {} }")))));
+        assertEquals("[net/minecraft/Id.<init>(Ljava/lang/String;)V, net/minecraft/Id.n]", Evidence.missing(mod, closed).toString());
+        // Unless the mod has it opened.
+        assertEquals("[net/minecraft/Id.n]", Evidence.missing(mod, closed, name -> true, java.util.Collections.singleton("net/minecraft/Id.<init>(Ljava/lang/String;)V")).toString());
+    }
 }

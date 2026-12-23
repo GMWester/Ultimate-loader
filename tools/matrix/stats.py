@@ -75,7 +75,7 @@ def prepare(target, files, java=None):
         shutil.copy(file, folder / "mods")
     side = f"game={target[1]},loader={target[0]},loaderVersion={version},side=server"
     class_path = command[1] if command[0] == "-cp" else os.pathsep.join(str(j) for j in base.glob("libraries/**/*.jar"))
-    done = subprocess.run([f"{games.JAVA[java or max(java_version, 17)]}/bin/java", "-Xmx3G", f"-Dultimateloader.cache={games.WORK / 'loader-cache'}",
+    done = subprocess.run([f"{games.JAVA[java or max(java_version, 17)]}/bin/java", "-Xmx2G", f"-Dultimateloader.cache={games.WORK / 'loader-cache'}",
                            f"-javaagent:{run.LOADER_JAR}={side}", "-cp", class_path + os.pathsep + str(run.LOADER_JAR),
                            "io.github.gmwester.ultimateloader.Main", "version"], cwd=folder, capture_output=True, text=True, timeout=600)
     (folder / "output.txt").write_text(done.stdout + done.stderr)
@@ -110,6 +110,8 @@ if __name__ == "__main__":
         in_mods.update({re.sub(r" x\d+$", "", line) for line in mod["details"]})
     totals = collections.Counter(line.split(" ")[0] for line in in_mods)
     print("different things:", dict(totals))
+    shares = sorted(mod.get("share", 100) for mod in details if mod["status"] != "SKIPPED")
+    print("share of what each mod uses that is there:", shares, "average", round(sum(shares) / max(1, len(shares)), 1))
     shown = [(line, n) for line, n in in_mods.most_common() if line.startswith(o.kind) and not line.startswith(("fitted", "method ", "mixin "))]
     for line, n in shown[:o.top]:
         print(f"{n:>3}  {clear(line)[:210]}")

@@ -308,9 +308,13 @@ class MixinRewriterTest {
                         + " public java.util.ArrayList<String> all() { return values; } private void deeper() { all(); }"
                         + " @Inject(method = \"fill()V\", at = @At(\"HEAD\")) private void bad(CallbackInfo ci) { deeper(); }"
                         + " @Inject(method = \"other()V\", at = @At(\"HEAD\")) private void good(CallbackInfo ci) { n++; } }",
-                IMPORTS + "@Mixin(g.User.class) public class UserMixin { @Inject(method = \"go()V\", at = @At(\"HEAD\")) private void uses(CallbackInfo ci) { ((mod.Holder) (Object) this).all().size(); } }");
+                "package mod; public class Help { public static void all(Object o) { ((mod.Holder) o).all().size(); } public static void direct(mod.Holder h) { h.all().size(); } }",
+                IMPORTS + "@Mixin(g.User.class) public class UserMixin { @Inject(method = \"go()V\", at = @At(\"HEAD\")) private void uses(CallbackInfo ci) { ((mod.Holder) (Object) this).all().size(); }"
+                        + " @Inject(method = \"go()V\", at = @At(\"HEAD\")) private void indirectly(CallbackInfo ci) { mod.Help.all(this); } @Inject(method = \"go()V\", at = @At(\"HEAD\")) private void fine(CallbackInfo ci) { this.toString(); } }");
         assertFalse(has(node("mod/mixin/StateMixin"), "bad"));
         assertTrue(has(node("mod/mixin/StateMixin"), "good"));
         assertFalse(has(node("mod/mixin/UserMixin"), "uses"));
+        assertFalse(has(node("mod/mixin/UserMixin"), "indirectly"), "the mod's own helpers count too");
+        assertTrue(has(node("mod/mixin/UserMixin"), "fine"));
     }
 }

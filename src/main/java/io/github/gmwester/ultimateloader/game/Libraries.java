@@ -12,7 +12,8 @@ public final class Libraries implements GameIndex.Outlines {
     }
 
     private static boolean isGames(String name) {
-        return name.startsWith("net/minecraft/") || name.startsWith("com/mojang/");
+        // Mojang's other packages are libraries with files of their own.
+        return name.startsWith("net/minecraft/") || name.startsWith("com/mojang/blaze3d/") || name.startsWith("com/mojang/math/") || name.startsWith("com/mojang/realmsclient/");
     }
 
     @Override
