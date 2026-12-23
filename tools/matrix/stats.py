@@ -18,17 +18,30 @@ import mods
 import run
 
 
-def readable(game):
-    """Fabric's ids for a version, with Mojang's names for them."""
-    names, hidden, owner = {}, {}, None
-    with zipfile.ZipFile(games.maven(games.FABRIC, f"net.fabricmc:intermediary:{game}", "-v2")) as z:
-        for line in z.read("mappings/mappings.tiny").decode().splitlines()[1:]:
-            p = line.split("\t")
+def readable(loader, game):
+    """Turns Fabric's or Forge's ids for a version into Mojang's names."""
+    fabric = loader in ("fabric", "quilt")
+    ids, hidden, owner = {}, {}, None
+    if fabric:
+        with zipfile.ZipFile(games.maven(games.FABRIC, f"net.fabricmc:intermediary:{game}", "-v2")) as z:
+            lines = z.read("mappings/mappings.tiny").decode().splitlines()[1:]
+        for p in (line.split("\t") for line in lines):
             if p[0] == "c":
                 owner = p[1]
                 hidden[owner] = p[2]
             elif p[1] in ("m", "f"):
-                names[(owner, p[3], p[1])] = p[4]
+                ids[(owner, p[3], p[1])] = p[4]
+    else:
+        with zipfile.ZipFile(games.maven(games.FORGE, f"de.oceanlabs.mcp:mcp_config:{game}", extension="zip")) as z:
+            lines = z.read("config/joined.tsrg").decode().splitlines()
+        for line in lines:
+            p = line.strip().split(" ")
+            if not line.startswith("\t"):
+                owner = p[0]
+                hidden[owner] = p[1]
+            elif not line.startswith("\t\t"):
+                method = len(p) > 2 and p[1].startswith("(")
+                ids[(owner, p[0], "m" if method else "f")] = p[2] if method else p[1]
     classes, members, owner = {}, {}, None
     for line in games.download(game, "client_mappings").read_text().splitlines():
         if line.startswith("#"):
@@ -41,12 +54,15 @@ def readable(game):
         else:
             method = "(" in left
             name = left.split("(")[0].split(" ")[-1]
-            known = names.get((owner, right, "m" if method else "f"))
+            known = ids.get((owner, right, "m" if method else "f"))
             if known:
                 members[known] = name
+
     def translate(text):
-        text = re.sub(r"net/minecraft/class_[\d$a-z_]+", lambda m: classes.get(m.group(0), m.group(0)), text)
-        return re.sub(r"(?:method|field)_\d+", lambda m: members.get(m.group(0), m.group(0)), text)
+        if fabric:
+            text = re.sub(r"net/minecraft/class_[\d$a-z_]+", lambda m: classes.get(m.group(0), m.group(0)), text)
+            return re.sub(r"(?:method|field)_\d+", lambda m: members.get(m.group(0), m.group(0)), text)
+        return re.sub(r"\b(?:[mf]_\d+_|(?:func|field)_\d+_[A-Za-z]+_?)", lambda m: members.get(m.group(0), m.group(0)), text)
     return translate
 
 
@@ -85,8 +101,9 @@ if __name__ == "__main__":
         if m["status"] == "skipped":
             print("  left out:", m["file"], "; ".join(m["notes"])[:200])
     try:
-        clear = readable(source[1]) if source[0] in ("fabric", "quilt") and source[1] != "26.1" else str
-    except Exception:
+        clear = readable(*source) if not source[1].startswith("26.") else str
+    except Exception as e:
+        print("names stay as they are:", repr(e))
         clear = str
     in_mods = collections.Counter()
     for mod in details:

@@ -33,10 +33,27 @@ public final class Notes {
 
     private final Map<Kind, Map<String, Integer>> found = new EnumMap<>(Kind.class);
     private final List<String> remarks = new ArrayList<>();
+    private int uses;
+    private int losses;
 
     /** @param what the thing itself, for whoever looks into it */
     public void add(Kind kind, String what) {
         found.computeIfAbsent(kind, k -> new LinkedHashMap<>()).merge(what, 1, Integer::sum);
+    }
+
+    /** The mod reaches for something of the game, or of the loader it was made for. */
+    public void used() {
+        uses++;
+    }
+
+    /** What it reached for is not here. */
+    public void lost() {
+        losses++;
+    }
+
+    /** How much of what the mod reaches for is here, in percent. Only 100 when nothing at all is missing. */
+    public int share() {
+        return uses == 0 ? 100 : (int) Math.floor(100.0 * (uses - Math.min(uses, losses)) / uses);
     }
 
     /** A sentence for the player about something that is not a count. */
@@ -67,11 +84,14 @@ public final class Notes {
             for (String what : kind.getValue().keySet()) add(kind.getKey(), what);
         }
         for (String remark : other.remarks) remark(remark);
+        uses += other.uses;
+        losses += other.losses;
     }
 
     /** For the player: what is missing, without names nobody can read. */
     public List<String> forPlayer() {
         List<String> lines = new ArrayList<>(remarks);
+        if (losses > 0) lines.add("About " + share() + "% of what it uses of the game is here.");
         for (Kind kind : Kind.values()) {
             int count = count(kind);
             if (count > 0) lines.add(count == 1 ? "1 " + kind.one + "." : count + " " + kind.many + ".");

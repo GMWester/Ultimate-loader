@@ -16,9 +16,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -272,7 +274,16 @@ public final class ModReader {
         boolean neoforge = neoforgeFile;
         boolean forge = false;
         Object all = toml.get("dependencies");
-        for (Object entry : list(all instanceof Map ? ((Map<?, ?>) all).get(id) : all)) {
+        List<Object> entries = new ArrayList<>(list(all instanceof Map ? ((Map<?, ?>) all).get(id) : all));
+        if (all instanceof Map) {
+            Set<String> ids = new HashSet<>();
+            for (Object other : mods) ids.add(string(((Map<?, ?>) other).get("modId"), ""));
+            // Some authors rename a mod and forget to do it here. The file still needs what is listed.
+            for (Map.Entry<?, ?> group : ((Map<?, ?>) all).entrySet()) {
+                if (!ids.contains(group.getKey().toString())) entries.addAll(list(group.getValue()));
+            }
+        }
+        for (Object entry : entries) {
             Map<?, ?> d = (Map<?, ?>) entry;
             String on = string(d.get("modId"), "");
             String range = string(d.get("versionRange"), "");

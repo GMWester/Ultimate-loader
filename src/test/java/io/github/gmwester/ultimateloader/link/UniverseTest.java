@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The download sites are a local folder here, holding a tiny game in four versions. */
-class UniverseTest {
+public class UniverseTest {
     @TempDir Path dir;
     private Universe universe;
 
@@ -61,6 +61,14 @@ class UniverseTest {
         }
         put("versions.json", "{\"versions\":[" + versions + "]}");
         universe = new Universe(new GameFiles(new Fetcher(dir.resolve("cache")), url + "versions.json", url + "fabric/", url + "forge/"));
+    }
+
+    /** 1.16.5, 1.20.1, 1.21.11 and 26.1, with one class each. For other tests. */
+    public static Universe fourVersions(Path dir) throws IOException {
+        UniverseTest made = new UniverseTest();
+        made.dir = Files.createDirectories(dir);
+        made.setUp();
+        return made.universe;
     }
 
     private String go(Loader from, String x, Loader to, String y, String owner, String name) throws IOException {

@@ -22,7 +22,7 @@ public final class LoaderApi {
     private static final Pattern VERSION = Pattern.compile("<version>([^<]+)</version>");
     /** What mods touch, as opposed to what starts the game. */
     private static final Pattern PARTS = Pattern.compile("(?:net\\.minecraftforge|net\\.neoforged|net\\.neoforged\\.fancymodloader):"
-            + "(?:eventbus|bus|forgespi|fmlcore|fmlloader|loader|javafmllanguage|mergetool|mergetool-api):.*");
+            + "(?:eventbus|bus|forgespi|spi|fmlcore|fmlloader|loader|javafmllanguage|mergetool|mergetool-api):.*");
 
     private final Fetcher fetcher;
     private final String forge;
@@ -76,7 +76,7 @@ public final class LoaderApi {
             ZipEntry entry = zip.getEntry("version.json");
             try (InputStream in = zip.getInputStream(entry)) {
                 for (Object library : (List<?>) Json.parseObject(new String(Files2.readAll(in), StandardCharsets.UTF_8)).get("libraries")) {
-                    String name = String.valueOf(((Map<?, ?>) library).get("name"));
+                    String name = String.valueOf(((Map<?, ?>) library).get("name")).replaceAll("@jar$", "");
                     if (PARTS.matcher(name).matches()) parts.add(name);
                 }
             }

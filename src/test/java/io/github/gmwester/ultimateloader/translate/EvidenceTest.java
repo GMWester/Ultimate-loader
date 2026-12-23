@@ -54,4 +54,12 @@ class EvidenceTest {
                 "package m; public class M { int a(net.minecraft.class_1 c) { c.method_1(); return c.field_7; } }")));
         assertEquals(new HashSet<>(Arrays.asList("class_1", "method_1", "field_7")), Evidence.ids(mod));
     }
+
+    @Test
+    void forgeHasIdsOfItsOwn() throws Exception {
+        Path mod = Jars.write(dir.resolve("mod.jar"), Sources.entries(Sources.compile(
+                Sources.compile("package net.minecraft; public class Item { public int f_7_; public int field_8_b; public void m_1_() {} public void func_2_a_() {} }"),
+                "package m; public class M { int m_ok() { return 1; } int a(net.minecraft.Item c) { c.m_1_(); c.func_2_a_(); return c.f_7_ + c.field_8_b; } }")));
+        assertEquals(new HashSet<>(Arrays.asList("m_1_", "f_7_", "func_2_a_", "field_8_b")), Evidence.srgIds(mod));
+    }
 }

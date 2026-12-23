@@ -112,6 +112,7 @@ public final class ClassRewriter extends Remapper {
 
     ClassRewriter rules(Rules rules) {
         this.rules = rules;
+        shapes.rules(rules);
         return this;
     }
 
@@ -393,7 +394,29 @@ public final class ClassRewriter extends Remapper {
                 boolean handler = isHandler(method);
                 if (handler || entered.contains(method.name + method.desc)) guard(method, handler);
             }
+            dropHandlers();
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+        }
+
+        /** Event buses refuse a class altogether when one of its handlers is for an event that cannot happen. */
+        private void dropHandlers() {
+            boolean any = false;
+            boolean left = false;
+            for (MethodNode method : node.methods) {
+                if (method.visibleAnnotations == null) continue;
+                Type[] takes = Type.getArgumentTypes(method.desc);
+                for (java.util.Iterator<AnnotationNode> it = method.visibleAnnotations.iterator(); it.hasNext(); ) {
+                    AnnotationNode mark = it.next();
+                    if (!mark.desc.endsWith("/SubscribeEvent;")) continue;
+                    any = true;
+                    String event = takes.length == 1 && takes[0].getSort() == Type.OBJECT ? takes[0].getInternalName() : null;
+                    ClassInfo info = event == null ? null : wide.get(event);
+                    boolean never = event != null && standIns.isStandIn(event) || info != null && info.isAbstract() && mark.desc.startsWith("Lnet/neoforged/");
+                    if (never) it.remove();
+                    else left = true;
+                }
+            }
+            if (any && !left && node.visibleAnnotations != null) node.visibleAnnotations.removeIf(a -> a.desc.endsWith("EventBusSubscriber;"));
         }
 
         /** Finds what is left to Java to run later. Nobody is there to catch a failure in that, and the game may wait for it. */
@@ -549,6 +572,7 @@ public final class ClassRewriter extends Remapper {
 
         private Call missing(boolean isStatic, String self, String owner, String method, String desc, String newDesc) {
             notes.add(Notes.Kind.CALL, owner + "." + method + desc);
+            notes.lost();
             String full = isStatic ? newDesc : "(L" + self + ";" + newDesc.substring(1);
             String key = "gone " + owner + "." + method + full;
             String added = add(key, full, mv -> {
@@ -579,8 +603,10 @@ public final class ClassRewriter extends Remapper {
             String from = outside(owner, method + desc, true);
             String there = opcode == INVOKESPECIAL && owner.equals(superName) ? newSuper : map(owner);
             if (GameIndex.isJavas(from)) return new Call(opcode, there, method, newDesc, isInterface, false);
+            notes.used();
             map(from);
             if (standIns.covers(from)) {
+                notes.lost();
                 standIns.usedMethod(from, isStatic, isInterface, method, newDesc);
                 return new Call(opcode, there, method, newDesc, isInterface, false);
             }
@@ -608,13 +634,15 @@ public final class ClassRewriter extends Remapper {
             boolean nowInterface = info != null && info.isInterface();
             int fitting = found.isStatic() ? INVOKESTATIC : special ? INVOKESPECIAL : nowInterface ? INVOKEINTERFACE : INVOKEVIRTUAL;
             if (found.isStatic() && nowInterface && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+            boolean guarded = rules != null && !special && rules.isGuarded(from, method, desc);
             if (found.desc.equals(newDesc) && found.isStatic() == isStatic) {
-                return new Call(fitting, there, found.name, newDesc, nowInterface, false);
+                if (!guarded) return new Call(fitting, there, found.name, newDesc, nowInterface, false);
+            } else {
+                notes.add(Notes.Kind.FITTED, from + "." + method + desc);
             }
-            notes.add(Notes.Kind.FITTED, from + "." + method + desc);
             String full = isStatic ? newDesc : "(L" + (special ? name : there) + ";" + newDesc.substring(1);
             MemberInfo to = found;
-            String risk = shapes.leavesHoles(arguments(newDesc), arguments(found.desc)) ? from.replace('/', '.') + "." + method : null;
+            String risk = guarded || shapes.leavesHoles(arguments(newDesc), arguments(found.desc)) ? from.replace('/', '.') + "." + method : null;
             String added = add(fitting + there + "." + found + " " + full, full, risk, mv -> {
                 if (!to.isStatic()) mv.visitVarInsn(ALOAD, 0);
                 shapes.push(mv, arguments(newDesc), isStatic ? 0 : 1, arguments(to.desc));
@@ -641,7 +669,13 @@ public final class ClassRewriter extends Remapper {
                 int empty = 0;
                 Type[] need = needed(use);
                 for (int from : shapes.match(have, need)) empty += from < 0 ? 1 : 0;
-                int unused = Math.max(0, have.length - need.length);
+                int unused = have.length - need.length;
+                for (Rules.Use next : use.then) {
+                    Type[] more = next.kind == Rules.Use.Kind.FIELD ? new Type[0] : arguments(next.desc);
+                    for (int from : shapes.match(have, more)) empty += from < 0 ? 1 : 0;
+                    unused -= more.length;
+                }
+                unused = Math.max(0, unused);
                 if (empty * 10 + unused < fewest) {
                     best = use;
                     fewest = empty * 10 + unused;
@@ -651,6 +685,7 @@ public final class ClassRewriter extends Remapper {
         }
 
         private Type[] needed(Rules.Use use) {
+            if (use.kind == Rules.Use.Kind.NOTHING || use.kind == Rules.Use.Kind.SELF) return new Type[0];
             Type self = Type.getObjectType(use.owner);
             if (use.kind == Rules.Use.Kind.FIELD) return use.member.isStatic() ? new Type[0] : new Type[] {self};
             Type[] takes = arguments(use.desc);
@@ -658,27 +693,38 @@ public final class ClassRewriter extends Remapper {
         }
 
         private void write(MethodVisitor mv, Rules.Use use, Type[] have, Type result) {
-            ClassInfo owner = wide.get(use.owner);
-            boolean toInterface = owner != null && owner.isInterface();
-            openClass(owner);
-            MemberInfo there = owner == null ? null : use.kind == Rules.Use.Kind.FIELD ? owner.fields.get(use.name) : owner.methods.get(use.name + use.desc);
-            if (there != null) open(there);
-            if (toInterface && use.member.isStatic() && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+            if (use.kind == Rules.Use.Kind.NOTHING) {
+                Shapes.empty(mv, result);
+                return;
+            }
+            if (use.kind == Rules.Use.Kind.SELF) {
+                mv.visitVarInsn(have[0].getOpcode(ILOAD), 0);
+                shapes.convert(mv, have[0], result);
+                return;
+            }
+            open(use);
             if (use.kind == Rules.Use.Kind.NEW) {
                 mv.visitTypeInsn(NEW, use.owner);
                 mv.visitInsn(DUP);
             }
             shapes.push(mv, have, 0, needed(use));
-            if (use.kind == Rules.Use.Kind.FIELD) {
-                mv.visitFieldInsn(use.member.isStatic() ? GETSTATIC : GETFIELD, use.owner, use.name, use.desc);
-                shapes.convert(mv, Type.getType(use.desc), result);
-            } else if (use.kind == Rules.Use.Kind.NEW) {
-                mv.visitMethodInsn(INVOKESPECIAL, use.owner, "<init>", use.desc, false);
-                shapes.convert(mv, Type.getObjectType(use.owner), result);
-            } else {
-                mv.visitMethodInsn(use.member.isStatic() ? INVOKESTATIC : toInterface ? INVOKEINTERFACE : INVOKEVIRTUAL, use.owner, use.name, use.desc, toInterface);
-                shapes.convert(mv, Type.getReturnType(use.desc), result);
+            Type last = shapes.call(mv, use);
+            for (Rules.Use next : use.then) {
+                open(next);
+                if (!next.member.isStatic()) shapes.convert(mv, last, Type.getObjectType(next.owner));
+                else Shapes.drop(mv, last);
+                if (next.kind != Rules.Use.Kind.FIELD) shapes.push(mv, have, 0, arguments(next.desc));
+                last = shapes.call(mv, next);
             }
+            shapes.convert(mv, last, result);
+        }
+
+        private void open(Rules.Use use) {
+            ClassInfo owner = wide.get(use.owner);
+            openClass(owner);
+            MemberInfo there = owner == null ? null : use.kind == Rules.Use.Kind.FIELD ? owner.fields.get(use.name) : owner.methods.get(use.name + use.desc);
+            if (there != null) open(there);
+            if (owner != null && owner.isInterface() && use.member.isStatic() && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
         }
 
         private MemberInfo onlyOneNamed(String owner, String method, boolean isStatic) {
@@ -697,6 +743,7 @@ public final class ClassRewriter extends Remapper {
         private Call resolveNew(String owner, String desc) {
             String newDesc = mapMethodDesc(desc);
             if (own.contains(owner) || GameIndex.isJavas(owner)) return new Call(INVOKESPECIAL, owner, "<init>", newDesc, false, false);
+            notes.used();
             String there = map(owner);
             String made = newDesc.substring(0, newDesc.indexOf(')') + 1) + "L" + there + ";";
             MemberInfo same = wide.get(there) == null ? null : wide.get(there).methods.get("<init>" + newDesc);
@@ -706,6 +753,7 @@ public final class ClassRewriter extends Remapper {
                 return new Call(INVOKESTATIC, name, added, made, itf, true);
             }
             if (standIns.covers(owner)) {
+                notes.lost();
                 standIns.usedMethod(owner, false, false, "<init>", newDesc);
                 ClassInfo outline = wide.get(there);
                 if (outline == null || !outline.isAbstract()) return new Call(INVOKESPECIAL, there, "<init>", newDesc, false, false);
@@ -868,8 +916,10 @@ public final class ClassRewriter extends Remapper {
                 }
                 String from = outside(owner, field, false);
                 String there = map(owner);
+                notes.used();
                 map(from);
                 if (standIns.covers(from)) {
+                    notes.lost();
                     standIns.usedField(from, isStatic, field, type);
                     mv.visitFieldInsn(opcode, there, field, type);
                     return;
@@ -900,6 +950,7 @@ public final class ClassRewriter extends Remapper {
                 }
                 if (found == null || found.isStatic() != isStatic || !reads && !shapes.converts(old, now)) {
                     notes.add(Notes.Kind.FIELD, from + "." + field);
+                    notes.lost();
                     if (!reads) Shapes.drop(mv, old);
                     if (!isStatic) mv.visitInsn(POP);
                     if (reads) Shapes.empty(mv, old);

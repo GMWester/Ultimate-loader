@@ -21,6 +21,7 @@ import org.objectweb.asm.ClassReader;
 /** Finds out what a mod really uses. Many say they work with every later version, and few do. */
 public final class Evidence {
     private static final Pattern ID = Pattern.compile("(?:class|method|field|comp)_\\d+");
+    private static final Pattern SRG_ID = Pattern.compile("(?:[mf]_\\d+_|(?:func|field)_\\d+_[A-Za-z]+_?)");
     private static final int FIELD = 9;
     private static final int INTERFACE_METHOD = 11;
 
@@ -103,6 +104,15 @@ public final class Evidence {
 
     /** Fabric's ids for everything of the game that the mod mentions. */
     public static Set<String> ids(Path jar) {
+        return ids(jar, ID, false);
+    }
+
+    /** Forge's ids for methods and fields, which its mods used until 1.20.4. */
+    public static Set<String> srgIds(Path jar) {
+        return ids(jar, SRG_ID, true);
+    }
+
+    private static Set<String> ids(Path jar, Pattern pattern, boolean whole) {
         Set<String> ids = new HashSet<>();
         try (JarSet mod = new JarSet(jar)) {
             for (String name : mod.names()) {
@@ -113,8 +123,11 @@ public final class Evidence {
                     int at = reader.getItem(i);
                     if (at == 0 || reader.readByte(at - 1) != 1) continue;
                     // The text itself starts after its tag and length.
-                    Matcher m = ID.matcher(utf8(reader, at));
-                    while (m.find()) ids.add(m.group());
+                    Matcher m = pattern.matcher(utf8(reader, at));
+                    if (whole ? m.matches() : m.find()) {
+                        do ids.add(m.group());
+                        while (!whole && m.find());
+                    }
                 }
             }
         }

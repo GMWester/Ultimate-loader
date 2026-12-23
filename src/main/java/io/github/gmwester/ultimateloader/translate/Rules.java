@@ -27,13 +27,15 @@ import org.objectweb.asm.Type;
 public final class Rules {
     /** What to use instead, in the host's names. */
     static final class Use {
-        enum Kind { NEW, METHOD, FIELD }
+        enum Kind { NEW, METHOD, FIELD, NOTHING, SELF }
 
         final Kind kind;
         final MemberInfo member;
         final String owner;
         final String name;
         final String desc;
+        /** What is called on the result, one after the other. */
+        final List<Use> then = new ArrayList<>();
 
         Use(Kind kind, MemberInfo member, String owner, String name, String desc) {
             this.kind = kind;
@@ -42,9 +44,22 @@ public final class Rules {
             this.name = name;
             this.desc = desc;
         }
+
+        boolean isStatic() {
+            return kind == Kind.NEW || kind != Kind.NOTHING && kind != Kind.SELF && member.isStatic();
+        }
+
+        /** What it leaves behind, without what comes after it. */
+        Type gives() {
+            return kind == Kind.NEW ? Type.getObjectType(owner) : kind == Kind.FIELD ? Type.getType(desc) : Type.getReturnType(desc);
+        }
     }
 
-    private static final Pattern MEMBER = Pattern.compile("(new\\s+)?([\\w/$]+)(?:\\.([\\w<>]+))?\\s*(\\([^)]*\\))?");
+    private static final Use NOTHING = new Use(Use.Kind.NOTHING, null, "", "", "()V");
+    private static final Use SELF = new Use(Use.Kind.SELF, null, "", "", "()V");
+
+    /** A name, and the types in parentheses if there are any. */
+    private static final Pattern STEP = Pattern.compile("([\\w/$<>]+)\\s*(\\([^)]*\\))?");
     private static final Map<String, String> KNOWN = new HashMap<>();
 
     static {
@@ -61,6 +76,9 @@ public final class Rules {
     private final Map<String, String> classes = new HashMap<>();
     /** By the old owner.name + desc. The first that fits is taken. */
     private final Map<String, List<Use>> members = new HashMap<>();
+    /** By the two types with a {@code >} in between, in the host's names. */
+    private final Map<String, Use> conversions = new HashMap<>();
+    private final Set<String> guarded = new java.util.HashSet<>();
 
     private Rules() {}
 
@@ -92,9 +110,19 @@ public final class Rules {
             int comment = line.indexOf('#');
             String rule = (comment < 0 ? line : line.substring(0, comment)).trim();
             if (rule.isEmpty()) continue;
+            Side before = new Side(oldShort, old, toOld);
+            Side after = new Side(newShort, now, toNew);
+            if (rule.startsWith("guard ")) {
+                for (Use use : resolve(rule.substring(6).trim(), before, number)) rules.guarded.add(use.owner + "." + use.name + use.desc);
+                continue;
+            }
             boolean both = rule.contains("<->");
             String[] sides = rule.split(both ? "<->" : "->");
             if (sides.length != 2) throw new IllegalArgumentException("rules, line " + number + ": " + line);
+            if (rule.startsWith("convert ")) {
+                rules.convert(sides[0].substring(8).trim(), sides[1], after, number);
+                continue;
+            }
             boolean cls = sides[0].startsWith("class ");
             String left = (cls ? sides[0].substring(6) : sides[0]).trim();
             for (int turn = 0; turn < (both ? 2 : 1); turn++) {
@@ -102,7 +130,7 @@ public final class Rules {
                 String to = turn == 0 ? sides[1].trim() : left;
                 for (String one : from.split("\\|")) {
                     if (cls) rules.cls(one.trim(), to, oldShort, toOld, newNames, newShort, toNew);
-                    else rules.member(one.trim(), to, new Side(oldShort, old, toOld), new Side(newShort, now, toNew), number);
+                    else rules.member(one.trim(), to, before, after, number);
                 }
             }
         }
@@ -150,9 +178,34 @@ public final class Rules {
         }
     }
 
+    /** {@code to} is the new type, a colon, and how to get there. */
+    private void convert(String from, String to, Side now, int number) {
+        String[] parts = to.split(":");
+        if (parts.length != 2) throw new IllegalArgumentException("rules, line " + number + ": a colon is missing");
+        String have = find(from, now.byShortName);
+        String need = find(parts[0].trim(), now.byShortName);
+        if (have == null || need == null) return;
+        List<Use> uses = resolve(parts[1].trim(), now, number);
+        if (!uses.isEmpty()) conversions.put(now.names.cls(have) + ">" + now.names.cls(need), uses.get(0));
+    }
+
+    /** How to turn one type into another, or null. */
+    Use conversion(String from, String to) {
+        return conversions.get(from + ">" + to);
+    }
+
+    /** Whether the host may turn a call down with an exception that should not stop the game. */
+    boolean isGuarded(String owner, String name, String desc) {
+        return guarded.contains(owner + "." + name + desc);
+    }
+
     private void member(String from, String to, Side old, Side now, int number) {
         List<Use> uses = new ArrayList<>();
-        for (String option : to.split("\\|")) uses.addAll(resolve(option.trim(), now, number));
+        for (String option : to.split("\\|")) {
+            if (option.trim().equals("nothing")) uses.add(NOTHING);
+            else if (option.trim().equals("this")) uses.add(SELF);
+            else uses.addAll(resolve(option.trim(), now, number));
+        }
         if (uses.isEmpty()) return;
         for (Use left : resolve(from, old, number)) {
             members.computeIfAbsent(left.owner + "." + left.name + left.desc, k -> new ArrayList<>()).addAll(uses);
@@ -161,15 +214,43 @@ public final class Rules {
 
     /** Every member a side of a rule stands for, in the names of its game's user. Empty when there is none. */
     private static List<Use> resolve(String text, Side side, int number) {
-        Matcher m = MEMBER.matcher(text);
-        if (!m.matches() || m.group(1) == null && m.group(3) == null) throw new IllegalArgumentException("rules, line " + number + ": " + text);
+        boolean makes = text.startsWith("new ");
+        // Dots inside parentheses do not count.
+        String[] steps = (makes ? text.substring(4).trim() : text).split("\\.(?![^(]*\\))");
         List<Use> found = new ArrayList<>();
-        String owner = find(m.group(2), side.byShortName);
-        ClassInfo info = owner == null ? null : side.index.get(owner);
+        Matcher first = STEP.matcher(steps[0].trim());
+        if (!first.matches() || !makes && (steps.length < 2 || first.group(2) != null)) throw new IllegalArgumentException("rules, line " + number + ": " + text);
+        String owner = find(first.group(1), side.byShortName);
+        if (owner == null) return found;
+        if (makes) found.addAll(resolve(owner, "<init>" + (first.group(2) == null ? "" : first.group(2)), side, number));
+        else found.addAll(resolve(owner, steps[1].trim(), side, number));
+        for (int i = makes ? 1 : 2; i < steps.length; i++) {
+            List<Use> longer = new ArrayList<>();
+            for (Use use : found) {
+                MemberInfo last = use.then.isEmpty() ? use.member : use.then.get(use.then.size() - 1).member;
+                Type gives = last.name.equals("<init>") ? Type.getObjectType(last.owner.name) : last.desc.startsWith("(") ? Type.getReturnType(last.desc) : Type.getType(last.desc);
+                if (gives.getSort() != Type.OBJECT) continue;
+                for (Use next : resolve(gives.getInternalName(), steps[i].trim(), side, number)) {
+                    Use both = new Use(use.kind, use.member, use.owner, use.name, use.desc);
+                    both.then.addAll(use.then);
+                    both.then.add(next);
+                    longer.add(both);
+                }
+            }
+            found = longer;
+        }
+        return found;
+    }
+
+    private static List<Use> resolve(String owner, String text, Side side, int number) {
+        Matcher m = STEP.matcher(text);
+        if (!m.matches()) throw new IllegalArgumentException("rules, line " + number + ": " + text);
+        List<Use> found = new ArrayList<>();
+        ClassInfo info = side.index.get(owner);
         if (info == null) return found;
-        boolean makes = m.group(1) != null;
-        String name = makes ? "<init>" : m.group(3);
-        if (!makes && m.group(4) == null) {
+        String name = m.group(1);
+        boolean makes = name.equals("<init>");
+        if (!makes && m.group(2) == null) {
             for (ClassInfo above : side.index.lineage(owner)) {
                 MemberInfo field = above.fields.get(name);
                 if (field == null) continue;
@@ -178,8 +259,8 @@ public final class Rules {
                 return found;
             }
         }
-        List<String> types = m.group(4) == null ? null : types(m.group(4), side);
-        if (m.group(4) != null && types == null) return found;
+        List<String> types = m.group(2) == null ? null : types(m.group(2), side);
+        if (m.group(2) != null && types == null) return found;
         for (ClassInfo above : makes ? Collections.singletonList(info) : side.index.lineage(owner)) {
             for (MemberInfo method : above.methodsNamed(name)) {
                 if (types != null && !types.equals(descriptors(method.desc))) continue;

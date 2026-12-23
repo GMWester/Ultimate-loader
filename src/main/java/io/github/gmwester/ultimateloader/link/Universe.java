@@ -84,10 +84,17 @@ public final class Universe {
         }
     }
 
-    /** How many of Fabric's ids a version does not have. */
-    public int absentIds(McVersion version, Set<String> ids) throws MissingData {
-        NameTable table = table(version, Namespace.INTERMEDIARY);
+    /** How many of Fabric's or Forge's ids a version does not have. */
+    public int absentIds(McVersion version, Namespace names, Set<String> ids) throws MissingData {
+        NameTable table = table(version, names);
         int absent = 0;
+        if (names == Namespace.SRG) {
+            for (String id : ids) {
+                boolean method = id.startsWith("m_") || id.startsWith("func_");
+                if ((method ? table.methodWithId(names, id) : table.fieldWithId(names, id)) == null) absent++;
+            }
+            return absent;
+        }
         for (String id : ids) {
             boolean there = id.startsWith("class_") ? knownClassIds(table).contains(id) : id.startsWith("field_")
                     ? table.fieldWithId(Namespace.INTERMEDIARY, id) != null

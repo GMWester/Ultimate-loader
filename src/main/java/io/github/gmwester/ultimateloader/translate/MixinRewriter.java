@@ -76,6 +76,8 @@ final class MixinRewriter {
     private final Map<String, String> replaced = new HashMap<>();
     /** Interfaces that classes of the game would have got from mixins that cannot be used here. */
     private final Set<String> lost = new HashSet<>();
+    /** Methods of mixins that read a field which has become something else. By class, with their shape. */
+    private final Map<String, Set<String>> hollow = new HashMap<>();
     /** Fabric's version of Mixin lets handlers into places where the original does not. */
     private final boolean interfaces;
     private final boolean constructors;
@@ -140,18 +142,63 @@ final class MixinRewriter {
                     byte[] mixin = result.classes.get(internal);
                     if (mixin == null) continue;
                     ClassNode node = new ClassNode();
-                    new ClassReader(mixin).accept(node, ClassReader.SKIP_CODE);
+                    new ClassReader(mixin).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
                     AnnotationNode annotation = find(node.invisibleAnnotations, node.visibleAnnotations, MIXIN);
                     if (annotation == null) continue;
                     Object known = refmap.get(internal);
                     Work work = new Work(node, known instanceof Map ? (Map<?, ?>) known : Collections.emptyMap());
                     for (Object type : list(value(annotation, "value"))) target(work, ((Type) type).getInternalName());
                     for (Object text : list(value(annotation, "targets"))) target(work, written(work, text));
-                    (work.from.isEmpty() ? lost : given).addAll(node.interfaces);
+                    Set<String> hollows = hollows(work);
+                    boolean promise = false;
+                    for (String i : node.interfaces) promise |= isPromised(i, hollows);
+                    hollow.put(node.name, hollows);
+                    (work.from.isEmpty() || promise ? lost : given).addAll(node.interfaces);
                 }
             }
         }
         lost.removeAll(given);
+    }
+
+    /** Whether an interface of the mod has one of these methods. */
+    private boolean isPromised(String itf, Set<String> methods) {
+        byte[] content = methods.isEmpty() ? null : result.classes.get(itf);
+        return content != null && ClassInfo.read(content).methods.keySet().stream().anyMatch(methods::contains);
+    }
+
+    /** Methods that would read nothing, because the field they are about has another kind of content now. */
+    private Set<String> hollows(Work work) {
+        Set<String> found = new HashSet<>();
+        if (work.from.size() != 1 || host.get(work.to.get(0)) == null) return found;
+        Set<String> fields = new HashSet<>();
+        for (FieldNode field : work.node.fields) {
+            if (find(field.visibleAnnotations, field.invisibleAnnotations, SHADOW) == null) continue;
+            String name = work.known(withoutPrefix(field.name, null));
+            Selector selector = Selector.parse(name);
+            Target there = names.field(work.from.get(0), selector == null ? name : selector.name, field.desc);
+            MemberInfo now = there == null ? null : host.field(work.to.get(0), there.name, there.desc);
+            if (now == null) continue;
+            Type wanted = Type.getType(names.desc(field.desc));
+            Type have = Type.getType(now.desc);
+            if (!shapes.converts(have, wanted) && !Shapes.maybeAs(have, wanted)) fields.add(field.name);
+        }
+        if (fields.isEmpty()) return found;
+        for (boolean again = true; again; ) {
+            again = false;
+            for (MethodNode method : work.node.methods) {
+                if (found.contains(method.name + method.desc)) continue;
+                for (AbstractInsnNode insn : method.instructions) {
+                    boolean reads = insn.getOpcode() == GETFIELD && ((FieldInsnNode) insn).owner.equals(work.node.name) && fields.contains(((FieldInsnNode) insn).name);
+                    boolean calls = insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.equals(work.node.name)
+                            && found.contains(((MethodInsnNode) insn).name + ((MethodInsnNode) insn).desc);
+                    if (!reads && !calls) continue;
+                    found.add(method.name + method.desc);
+                    again = true;
+                    break;
+                }
+            }
+        }
+        return found;
     }
 
     private static String written(Work work, Object target) {
@@ -163,7 +210,8 @@ final class MixinRewriter {
     }
 
     /** Whether a handler treats something of the game as if it had one of the lost interfaces. */
-    private boolean needsLost(MethodNode method) {
+    private boolean needsLost(ClassNode node, MethodNode method) {
+        if (hollow.getOrDefault(node.name, Collections.<String>emptySet()).contains(method.name + method.desc)) return true;
         if (lost.isEmpty()) return false;
         for (AbstractInsnNode insn : method.instructions) {
             if (insn instanceof TypeInsnNode && insn.getOpcode() == CHECKCAST && lost.contains(((TypeInsnNode) insn).desc)) return true;
@@ -275,14 +323,19 @@ final class MixinRewriter {
             } else if (isAccessor(method)) {
                 nameAccessor(work, method);
             } else if (has(method, OVERWRITE)) {
-                if (!overwrite(work, method)) it.remove();
+                if (needsLost(node, method)) {
+                    work.drop(method.name + method.desc);
+                    it.remove();
+                } else if (!overwrite(work, method)) {
+                    it.remove();
+                }
             }
         }
         List<MethodNode> added = new ArrayList<>();
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
             AnnotationNode injector = injector(method);
-            if (injector != null && (needsLost(method) || !allowed(node, injector) || !inject(work, method, injector, added))) {
+            if (injector != null && (needsLost(node, method) || !allowed(node, injector) || !inject(work, method, injector, added))) {
                 work.drop(method.name + method.desc);
                 it.remove();
             }

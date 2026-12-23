@@ -109,6 +109,13 @@ class ModReaderTest {
     }
 
     @Test
+    void dependenciesUnderAWrongNameStillCount() {
+        Path jar = Jars.write(dir.resolve("a.jar"), "META-INF/mods.toml", "modLoader=\"javafml\"\n[[mods]]\nmodId=\"one\"\n[[mods]]\nmodId=\"two\"\n"
+                + "[[dependencies.two]]\nmodId=\"known\"\nmandatory=true\nversionRange=\"\"\n[[dependencies.oldname]]\nmodId=\"lib\"\nmandatory=true\nversionRange=\"[1,)\"\n");
+        assertEquals("[lib]", ModReader.read(jar).identities().get(0).requiredIds().toString());
+    }
+
+    @Test
     void severalModsInOneForgeFile() {
         ModFile file = ModReader.read(Jars.write(dir.resolve("two.jar"), "META-INF/mods.toml",
                 "modLoader=\"javafml\"\n[[mods]]\nmodId=\"one\"\n[[mods]]\nmodId=\"two\"\n"));

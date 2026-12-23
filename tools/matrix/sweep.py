@@ -34,7 +34,8 @@ def one(slug, version, source, target, seconds, commands=()):
         failed = re.findall(r"\[Ultimate Loader\] (.* could not be started \(.*\)|.* failed in .*(?:onInitialize\w*|<init>|<clinit>))", began["log"])
         if failed:
             outcome, began["why"] = "does not start", "; ".join(failed)
-    return {**result, "outcome": outcome, "why": began["why"] or "; ".join(own["notes"] if own else []), "folder": began.get("folder"),
+    share = re.search(r"About (\d+)%", "; ".join(own["notes"] if own else []))
+    return {**result, "outcome": outcome, "share": int(share.group(1)) if share else 100 if own and status != "skipped" else 0, "why": began["why"] or "; ".join(own["notes"] if own else []), "folder": began.get("folder"),
             "version": version["version_number"], "seconds": began.get("seconds")}
 
 
@@ -61,7 +62,7 @@ if __name__ == "__main__":
         running = [pool.submit(one, *pair, source, target, o.seconds) for pair in chosen if pair[1]]
         for done in as_completed(running):
             r = done.result()
-            print(f"{r['outcome']:<20}{r['mod']:<26}{(r['why'] or '')[:230]}", flush=True)
+            print(f"{r['outcome']:<20}{r['mod']:<26}{r.get('share', 0):>4}%  {(r['why'] or '')[:230]}", flush=True)
             if o.save:
                 with open(o.save, "a") as f:
                     f.write(json.dumps(r) + "\n")

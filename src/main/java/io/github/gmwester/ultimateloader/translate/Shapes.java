@@ -13,11 +13,20 @@ final class Shapes {
 
     private final GameIndex index;
     private final String helper;
+    private Rules rules;
 
     /** @param helper what {@link io.github.gmwester.ultimateloader.runtime.Gone} is called inside the mod */
     Shapes(GameIndex index, String helper) {
         this.index = index;
         this.helper = helper;
+    }
+
+    void rules(Rules rules) {
+        this.rules = rules;
+    }
+
+    private Rules.Use conversion(Type from, Type to) {
+        return rules == null || from.getSort() != Type.OBJECT || to.getSort() != Type.OBJECT ? null : rules.conversion(from.getInternalName(), to.getInternalName());
     }
 
     /** For each argument that is needed, which of those at hand supplies it, or -1. Their order is kept. */
@@ -49,7 +58,8 @@ final class Shapes {
         if (isPrimitive(have)) return NUMBERS.indexOf(have.getDescriptor()) >= 0 && NUMBERS.indexOf(need.getDescriptor()) >= 0 ? 1 : 0;
         if (have.getSort() == Type.ARRAY || need.getSort() == Type.ARRAY) return need.getDescriptor().equals("Ljava/lang/Object;") ? 1 : 0;
         if (need.getInternalName().equals("java/lang/Object")) return 1;
-        return index.isKind(have.getInternalName(), need.getInternalName()) ? 3 : 0;
+        if (index.isKind(have.getInternalName(), need.getInternalName())) return 3;
+        return conversion(have, need) != null ? 2 : 0;
     }
 
     static boolean isPrimitive(Type type) {
@@ -60,6 +70,14 @@ final class Shapes {
     boolean converts(Type from, Type to) {
         if (from.equals(to) || to.getSort() == Type.VOID) return true;
         return fit(from, to) > 0;
+    }
+
+    /** Whether {@link io.github.gmwester.ultimateloader.runtime.Gone#as} knows a way between two types, though they are not related. */
+    static boolean maybeAs(Type from, Type to) {
+        String lists = "java/util/(?:List|Collection|ArrayList|Set|Optional)|com/google/common/collect/Immutable(?:List|Set)";
+        boolean f = from.getSort() == Type.ARRAY || from.getSort() == Type.OBJECT && from.getInternalName().matches(lists);
+        boolean t = to.getSort() == Type.ARRAY || to.getSort() == Type.OBJECT && to.getInternalName().matches("java/util/(?:List|Collection|Set|Optional)");
+        return f && t || from.getSort() == Type.OBJECT && from.getInternalName().equals("java/util/Optional") || to.getSort() == Type.OBJECT && to.getInternalName().equals("java/util/Optional");
     }
 
     /** Turns the value on top of the stack into another type. What cannot be turned becomes the empty value. */
@@ -81,12 +99,47 @@ final class Shapes {
                 drop(mv, from);
                 empty(mv, to);
             }
+        } else if (conversion(from, to) != null && fit(from, to) == 2) {
+            Rules.Use use = conversion(from, to);
+            Type last = from;
+            if (use.isStatic()) {
+                // The value goes to the last of the calls. What that one is called on is put below it.
+                Rules.Use taker = use.then.isEmpty() ? use : use.then.get(use.then.size() - 1);
+                if (use != taker) {
+                    Type below = call(mv, use);
+                    for (int i = 0; i < use.then.size() - 1; i++) below = call(mv, use.then.get(i));
+                    mv.visitInsn(Opcodes.SWAP);
+                }
+                last = call(mv, taker);
+            } else {
+                last = call(mv, use);
+                for (Rules.Use next : use.then) last = call(mv, next);
+            }
+            if (!last.equals(to)) {
+                mv.visitLdcInsn(to);
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "as", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
+                mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
+            }
         } else if (fit(from, to) == 0) {
             // It may still be the right kind of object. If not, nothing is better than a crash.
             mv.visitLdcInsn(to);
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "as", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
             mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
         }
+    }
+
+    /** Calls a method or reads a field with everything it needs on the stack already. Returns what is there afterwards. */
+    Type call(MethodVisitor mv, Rules.Use use) {
+        ClassInfo owner = index.get(use.owner);
+        boolean itf = owner != null && owner.isInterface();
+        if (use.kind == Rules.Use.Kind.FIELD) {
+            mv.visitFieldInsn(use.member.isStatic() ? Opcodes.GETSTATIC : Opcodes.GETFIELD, use.owner, use.name, use.desc);
+        } else if (use.kind == Rules.Use.Kind.NEW) {
+            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, use.owner, "<init>", use.desc, false);
+        } else {
+            mv.visitMethodInsn(use.member.isStatic() ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, use.owner, use.name, use.desc, itf);
+        }
+        return use.gives();
     }
 
     private static void number(MethodVisitor mv, Type from, Type to) {

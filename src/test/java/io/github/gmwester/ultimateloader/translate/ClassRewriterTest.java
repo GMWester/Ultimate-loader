@@ -89,6 +89,8 @@ class ClassRewriterTest {
         newGame = new String[] {"package g; public class World { public String name() { return \"w\"; } }"};
         assertEquals("0w", play("package mod; public class Mod { public static Object run() { g.World w = new g.World(); w.rain(1L, 2.0); return w.light() + w.name(); } }"));
         assertEquals(2, notes.count(Notes.Kind.CALL));
+        assertEquals(50, notes.share(), "a new world and its name are there, its light and rain are not");
+        assertEquals("About 50% of what it uses of the game is here.", notes.forPlayer().get(0));
     }
 
     @Test
@@ -218,5 +220,20 @@ class ClassRewriterTest {
         oldGame = newGame = new String[] {"package g; public class Game { }"};
         assertEquals("on", play("package mod; import java.util.concurrent.*; public class Mod { static void fail(Object o) { o.toString(); } public static Object run() {"
                 + " CompletableFuture.completedFuture(1).thenAccept(x -> fail(null)).join(); CompletableFuture.runAsync(() -> fail(null), Runnable::run).join(); return \"on\"; } }"));
+    }
+
+    @Test
+    void handlersOfEventsThatAreGoneAreNotRegistered() throws Exception {
+        String bus = "package net.neoforged.bus.api; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface SubscribeEvent { }";
+        String auto = "package net.neoforged.fml.common; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface EventBusSubscriber { }";
+        oldGame = new String[] {bus, auto, "package g; public class Tick { }", "package g; public class Hurt { }", "package g; public class Base { }"};
+        newGame = new String[] {bus, auto, "package g; public class Tick { }", "package g; public abstract class Base { }"};
+        String count = "static String count(Class<?> c) { int n = 0; for (java.lang.reflect.Method m : c.getDeclaredMethods()) if (m.isAnnotationPresent(net.neoforged.bus.api.SubscribeEvent.class)) n++;"
+                + " return n + \" \" + c.isAnnotationPresent(net.neoforged.fml.common.EventBusSubscriber.class); }";
+        // NeoForge turns the whole class down for one handler of an event that cannot happen.
+        assertEquals("1 true, 0 false", play("package mod; @net.neoforged.fml.common.EventBusSubscriber public class Mod { " + count
+                        + " @net.neoforged.bus.api.SubscribeEvent public static void a(g.Tick t) {} @net.neoforged.bus.api.SubscribeEvent public static void b(g.Hurt t) {} @net.neoforged.bus.api.SubscribeEvent public static void c(g.Base t) {}"
+                        + " public static Object run() { return count(Mod.class) + \", \" + count(Other.class); } }",
+                "package mod; @net.neoforged.fml.common.EventBusSubscriber public class Other { @net.neoforged.bus.api.SubscribeEvent public static void b(g.Hurt t) {} }"));
     }
 }

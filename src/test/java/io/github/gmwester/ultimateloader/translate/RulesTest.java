@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class RulesTest {
     @TempDir Path dir;
+    private Notes notes;
 
     private Object play(String[] oldGame, String[] newGame, String rules, String mod) throws Exception {
         Map<String, byte[]> before = Sources.compile(oldGame);
@@ -26,7 +27,7 @@ class RulesTest {
         GameIndex host = new GameIndex(newJar);
         Rules parsed = Rules.parse(rules, oldJar.names(), from, new Chain(), newJar.names(), host, new Chain());
         Map<String, byte[]> all = new HashMap<>(after);
-        all.putAll(new ClassRewriter("t", new AcrossNames(oldJar.names(), from, newJar.names(), host), from, host, new Notes()).rules(parsed)
+        all.putAll(new ClassRewriter("t", new AcrossNames(oldJar.names(), from, newJar.names(), host), from, host, notes = new Notes()).rules(parsed)
                 .rewrite(Sources.compile(before, mod)).classes);
         ClassLoader loader = new ClassLoader(null) {
             @Override
@@ -73,6 +74,40 @@ class RulesTest {
         String[] game = {"package g; public class A { public static int one() { return 1; } }"};
         assertEquals(1, play(game, game, "Nothing.a -> A.one\nA.two -> A.one\nA.one -> A.three | Gone.x\n", "public class Mod { public static Object run() { return g.A.one(); } }"));
         assertThrows(IllegalArgumentException.class, () -> play(game, game, "A.one => A.two\n", "public class Mod { public static Object run() { return 1; } }"));
+    }
+
+    @Test
+    void oneCallCanBecomeSeveral() throws Exception {
+        String[] before = {"package g; public class Context { static Context c = new Context(); public static Context get() { return c; } public String config(int kind, String spec) { return \"old\"; } public String bus() { return \"old\"; } }"};
+        String[] after = {"package g; public class Context { static Context c = new Context(); public static Context get() { return c; } public Container active() { return new Container(); } }",
+                "package g; public class Container { public String bus = \"bus\"; public String register(int kind, String spec) { return spec + kind; } }"};
+        assertEquals("s7 bus", play(before, after, "Context.config(int, String) -> Context.active().register(int, String)\nContext.bus() -> Context.active().bus\n",
+                "public class Mod { public static Object run() { return g.Context.get().config(7, \"s\") + ' ' + g.Context.get().bus(); } }"));
+    }
+
+    @Test
+    void someThingsNeedNoReplacement() throws Exception {
+        String[] before = {"package g; public class Vertex { public Vertex color(int c) { return this; } public void end() { } public String s() { return \"v\"; } }"};
+        String[] after = {"package g; public class Vertex { public String s() { return \"v\"; } }"};
+        assertEquals("v", play(before, after, "Vertex.color(int) -> this\nVertex.end() -> nothing\n",
+                "public class Mod { public static Object run() { g.Vertex v = new g.Vertex().color(1); v.end(); return v.s(); } }"));
+        assertTrue(notes.isEmpty(), notes.toString());
+    }
+
+    @Test
+    void valuesThatHaveToBeWrapped() throws Exception {
+        String[] before = {"package g; public class Effect { }", "package g; public class Entity { public String add(Effect e, int time) { return \"old\"; } public Effect last() { return null; } }"};
+        String[] after = {"package g; public class Effect { }", "package g; public class Holder { final Object v; Holder(Object v) { this.v = v; } public Object value() { return v; } }",
+                "package g; public class Registry { public Holder wrap(Object v) { return new Holder(v); } }", "package g; public class Registries { public static final Registry EFFECT = new Registry(); }",
+                "package g; public class Entity { Holder h; public String add(Holder e, int time) { h = e; return (e.value() instanceof Effect) + \" \" + time; } public Holder last() { return h; } }"};
+        String rules = "convert Effect -> Holder: Registries.EFFECT.wrap(Object)\nconvert Holder -> Effect: Holder.value()\n";
+        assertEquals("true 5 true", play(before, after, rules, "public class Mod { public static Object run() { g.Entity e = new g.Entity(); g.Effect f = new g.Effect(); return e.add(f, 5) + ' ' + (e.last() == f); } }"));
+    }
+
+    @Test
+    void callsThatMayBeTurnedDown() throws Exception {
+        String[] game = {"package g; public class Bus { public void register(Object o) { throw new IllegalArgumentException(\"not that one\"); } }"};
+        assertEquals("on", play(game, game, "guard Bus.register(Object)\n", "public class Mod { public static Object run() { new g.Bus().register(\"x\"); return \"on\"; } }"));
     }
 
     @Test

@@ -30,7 +30,6 @@ import io.github.gmwester.ultimateloader.report.Status;
 import io.github.gmwester.ultimateloader.translate.Evidence;
 import io.github.gmwester.ultimateloader.translate.ModTranslator;
 import io.github.gmwester.ultimateloader.translate.Notes;
-import io.github.gmwester.ultimateloader.translate.Origin;
 import io.github.gmwester.ultimateloader.translate.Rules;
 import io.github.gmwester.ultimateloader.util.Files2;
 import io.github.gmwester.ultimateloader.util.Json;
@@ -244,7 +243,7 @@ final class Translations {
             List<String> mixins = new ArrayList<>();
             for (ModInfo.MixinFile config : mod.mixins) mixins.add(config.file);
             boolean fits = missing.isEmpty() && Evidence.mixinsFit(decision.file().path(), mixins, game());
-            McVersion real = fits ? null : lowestThatFits(decision.file(), mod);
+            McVersion real = fits ? null : new MadeFor(universe).find(decision.file(), mod, null, host.game);
             Files.createDirectories(known.getParent());
             Files.write(known, (real == null ? "fits" : real.toString()).getBytes(StandardCharsets.UTF_8));
             return real;
@@ -253,50 +252,22 @@ final class Translations {
         }
     }
 
-    /** Among the versions a Fabric mod claims, the planned one need not be the one it was built with. Its ids tell. */
+    /** Another version than the planned one when the mod was plainly built with that, or null. */
     private McVersion betterVersion(Decision decision) {
-        McVersion planned = decision.madeFor();
-        if (!decision.mod().loader.isFabricLike() || !Universe.isHidden(planned) || planned.before("1.14")) return null;
+        Path known = folder.resolve("fits").resolve(decision.file().sha256().substring(0, 32) + "-" + decision.madeFor() + "-" + decision.mod().loader);
         try {
-            Set<String> used = Evidence.ids(decision.file().path());
-            int absent = universe.absentIds(planned, used);
-            if (absent == 0) return null;
-            McVersion other = lowestThatFits(decision.file(), decision.mod());
-            return other == null || other.equals(planned) || universe.absentIds(other, used) >= absent ? null : other;
+            McVersion real;
+            if (Files.isRegularFile(known)) {
+                real = McVersion.parse(new String(Files.readAllBytes(known), StandardCharsets.UTF_8).trim());
+            } else {
+                real = new MadeFor(universe).find(decision.file(), decision.mod(), decision.madeFor(), null);
+                Files.createDirectories(known.getParent());
+                Files.write(known, String.valueOf(real).getBytes(StandardCharsets.UTF_8));
+            }
+            return real == null || real.equals(decision.madeFor()) ? null : real;
         } catch (IOException | RuntimeException e) {
-            return null;
+            return null; // then the plan has to do
         }
-    }
-
-    /** Tries the likeliest versions and takes the one that has the most of what the mod uses. */
-    private McVersion lowestThatFits(ModFile file, ModInfo mod) throws MissingData {
-        List<McVersion> claimed = mod.game.releases();
-        claimed.remove(host.game);
-        List<McVersion> likely = new ArrayList<>();
-        for (McVersion hint : Origin.hints(file.fileName(), mod.version)) {
-            if (claimed.contains(hint)) likely.add(hint);
-        }
-        boolean ids = mod.loader.isFabricLike();
-        Set<String> used = ids ? Evidence.ids(file.path()) : Collections.<String>emptySet();
-        McVersion earliest = Origin.earliest(used);
-        if (earliest != null) {
-            for (McVersion version : claimed) {
-                if (version.compareTo(earliest) >= 0 && !likely.contains(version) && likely.size() < 5) likely.add(version);
-            }
-        }
-        // Authors tend to name the version they worked with first.
-        if (likely.isEmpty() && !claimed.isEmpty() && !mod.game.isUnknown()) likely.add(claimed.get(0));
-        McVersion best = null;
-        int fewest = Integer.MAX_VALUE;
-        for (McVersion version : likely) {
-            int absent = ids && Universe.isHidden(version) && version.atLeast("1.14") ? universe.absentIds(version, used) : 0;
-            if (absent < fewest) {
-                best = version;
-                fewest = absent;
-            }
-            if (absent == 0) break;
-        }
-        return best;
     }
 
     /** The game a mod was made for, and the API of its loader at that time, which is just as much part of what it relies on. */
@@ -390,6 +361,7 @@ final class Translations {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("status", status.name());
         json.put("notes", notes.forPlayer());
+        json.put("share", notes.share());
         json.put("open", result.open);
         json.put("inside", result.inside);
         json.put("details", notes.details());

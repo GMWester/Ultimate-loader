@@ -43,7 +43,7 @@ class LoaderApiTest {
         Files.write(folder.resolve("maven-metadata.xml"), "<version>1.20.1-47.4.32</version>".getBytes(StandardCharsets.UTF_8));
         Jars.write(folder.resolve("1.20.1-47.4.32/forge-1.20.1-47.4.32-universal.jar"), "a", "");
         Jars.write(folder.resolve("1.20.1-47.4.32/forge-1.20.1-47.4.32-installer.jar"), "version.json",
-                "{\"libraries\":[{\"name\":\"net.minecraftforge:eventbus:6.0.5\"},{\"name\":\"net.minecraftforge:mergetool:1.1.5:api\"},{\"name\":\"org.ow2.asm:asm:9.6\"},{\"name\":\"net.minecraftforge:gone:1\"}]}");
+                "{\"libraries\":[{\"name\":\"net.minecraftforge:eventbus:6.0.5\"},{\"name\":\"net.minecraftforge:mergetool:1.1.5:api@jar\"},{\"name\":\"org.ow2.asm:asm:9.6\"},{\"name\":\"net.minecraftforge:gone:1\"}]}");
         Jars.write(dir.resolve("site/net/minecraftforge/eventbus/6.0.5/eventbus-6.0.5.jar"), "a", "");
         Jars.write(dir.resolve("site/net/minecraftforge/mergetool/1.1.5/mergetool-1.1.5-api.jar"), "a", "");
         List<Path> jars = new LoaderApi(new Fetcher(dir.resolve("cache")), site, site).jars(Loader.FORGE, McVersion.parse("1.20.1"));

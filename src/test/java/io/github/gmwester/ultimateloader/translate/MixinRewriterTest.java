@@ -298,4 +298,19 @@ class MixinRewriterTest {
         translate(null, mixin);
         assertTrue(node("mod/mixin/PackMixin").methods.stream().noneMatch(m -> annotation(m, "Inject") != null), "Mixin does it well otherwise");
     }
+
+    @Test
+    void whatRestsOnAFieldThatBecameSomethingElseGoes() {
+        oldGame = new String[] {"package g; public class State { private java.util.ArrayList<String> values; private int n; public void fill() {} public void other() {} }", "package g; public class User { public void go() {} }"};
+        newGame = new String[] {"package g; public class State { private java.util.HashMap<String, String> values; private int n; public void fill() {} public void other() {} }", oldGame[1]};
+        translate(null, "package mod; public interface Holder { java.util.ArrayList<String> all(); }",
+                IMPORTS + "@Mixin(g.State.class) public class StateMixin implements mod.Holder { @Shadow private java.util.ArrayList<String> values; @Shadow private int n;"
+                        + " public java.util.ArrayList<String> all() { return values; } private void deeper() { all(); }"
+                        + " @Inject(method = \"fill()V\", at = @At(\"HEAD\")) private void bad(CallbackInfo ci) { deeper(); }"
+                        + " @Inject(method = \"other()V\", at = @At(\"HEAD\")) private void good(CallbackInfo ci) { n++; } }",
+                IMPORTS + "@Mixin(g.User.class) public class UserMixin { @Inject(method = \"go()V\", at = @At(\"HEAD\")) private void uses(CallbackInfo ci) { ((mod.Holder) (Object) this).all().size(); } }");
+        assertFalse(has(node("mod/mixin/StateMixin"), "bad"));
+        assertTrue(has(node("mod/mixin/StateMixin"), "good"));
+        assertFalse(has(node("mod/mixin/UserMixin"), "uses"));
+    }
 }
