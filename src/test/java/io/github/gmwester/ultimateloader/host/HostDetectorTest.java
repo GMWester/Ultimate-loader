@@ -80,6 +80,20 @@ class HostDetectorTest {
     }
 
     @Test
+    void jarsForgeNamesInItsOwnWaysCount() {
+        Path listed = Jars.write(dir.resolve("libraries/a/listed.jar"), "a", "");
+        Path shim = Jars.write(dir.resolve("forge-1.21.1-52.1.0-shim.jar"), "bootstrap-shim.list", "0123\ta:listed:1\ta/listed.jar\n");
+        Properties system = new Properties();
+        system.setProperty("user.dir", dir.toString());
+        system.setProperty("java.class.path", shim.toString());
+        system.setProperty("jdk.module.path", "libraries/m.jar");
+        system.setProperty("legacyClassPath", "libraries/l1.jar" + File.pathSeparator + "libraries/l2.jar");
+        Host host = HostDetector.detect(null, system);
+        assertEquals(java.util.Arrays.asList(shim, listed, dir.resolve("libraries/m.jar"), dir.resolve("libraries/l1.jar"), dir.resolve("libraries/l2.jar")),
+                host.classPath);
+    }
+
+    @Test
     void plainMinecraftHasNoLoader() {
         assertEquals("none", detect(null, "/l/minecraft-1.21.1-client.jar", "net.minecraft.client.main.Main"));
         assertEquals("none", detect("", "", ""));

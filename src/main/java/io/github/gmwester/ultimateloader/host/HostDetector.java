@@ -48,6 +48,12 @@ public final class HostDetector {
         String command = system.getProperty("sun.java.command", "");
         Path gameDir = Paths.get(said.containsKey("gameDir") ? said.get("gameDir") : system.getProperty("user.dir", "."));
         List<Path> jars = classPath(system.getProperty("java.class.path", ""), gameDir);
+        // Forge and NeoForge have more ways to say where their jars are.
+        for (String more : new String[] {"jdk.module.path", "legacyClassPath"}) {
+            for (Path jar : classPath(system.getProperty(more, ""), gameDir)) {
+                if (!jars.contains(jar)) jars.add(jar);
+            }
+        }
 
         Loader loader = Loader.named(said.get("loader"));
         String loaderVersion = said.get("loaderVersion");
@@ -122,6 +128,7 @@ public final class HostDetector {
             }
             jars.add(jar);
             if (!Files.isRegularFile(jar)) continue;
+            addListed(jar, jars);
             try (ZipFile zip = new ZipFile(jar.toFile())) {
                 ZipEntry entry = zip.getEntry("META-INF/MANIFEST.MF");
                 if (entry == null) continue;
@@ -139,6 +146,20 @@ public final class HostDetector {
             }
         }
         return jars;
+    }
+
+    /** Newer Forge servers start from a small jar with a list of the others in it. */
+    private static void addListed(Path jar, List<Path> jars) {
+        try {
+            String list = read(jar, "bootstrap-shim.list");
+            if (list == null) return;
+            for (String line : list.split("\\R")) {
+                String[] parts = line.split("\t");
+                if (parts.length == 3) jars.add(jar.resolveSibling("libraries").resolve(parts[2]));
+            }
+        } catch (IOException | RuntimeException e) {
+            // Then they stay unknown.
+        }
     }
 
     private static Properties readProperties(Path jar, String name) {

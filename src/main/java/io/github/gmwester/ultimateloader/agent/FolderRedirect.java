@@ -24,9 +24,12 @@ public final class FolderRedirect implements ClassFileTransformer {
     private static final String FILE_PARENT = "ultimateloader$parent";
     private static final String FILE_PARENT_FORM = "(Ljava/io/File;Ljava/lang/String;)Ljava/io/File;";
 
+    /** Read once: asking for a setting while a class loads can need that very class. Old Forge checks such questions with code of its own. */
+    private final boolean on = System.getProperty(MODS) != null;
+
     @Override
     public byte[] transform(ClassLoader loader, final String name, Class<?> redefined, ProtectionDomain domain, byte[] content) {
-        if (name == null || System.getProperty(MODS) == null) return null;
+        if (name == null || !on) return null;
         final boolean files = usesFiles(name);
         if (!files && !usesPaths(name)) return null;
         try {

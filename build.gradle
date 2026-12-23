@@ -6,11 +6,53 @@ group = 'io.github.gmwester'
 
 repositories {
     mavenCentral()
+    maven {
+        url = 'https://maven.fabricmc.net/'
+        content { includeGroup 'net.fabricmc' }
+    }
+}
+
+// Code that ends up inside the game, next to Fabric's own API, when Fabric mods run under Forge or NeoForge.
+sourceSets {
+    bridge {
+        compileClasspath += main.output.classesDirs
+    }
+}
+
+// Stored where Java does not look for classes, since they only work inside the game.
+def bridgeFolder = layout.buildDirectory.dir('bridge')
+def bridgeClasses = sourceSets.bridge.output.classesDirs
+def bridgeFiles = tasks.register('bridgeFiles') {
+    inputs.files(bridgeClasses)
+    outputs.dir(bridgeFolder)
+    doLast {
+        def target = new File(bridgeFolder.get().asFile, 'io/github/gmwester/ultimateloader/bridge-files')
+        target.deleteDir()
+        def names = []
+        bridgeClasses.asFileTree.visit { file ->
+            if (file.directory) return
+            names << file.path.replaceAll(/\.class$/, '')
+            def copy = new File(target, file.path + '.bin')
+            copy.parentFile.mkdirs()
+            copy.bytes = file.file.bytes
+        }
+        new File(target, 'list.txt').setText(names.sort().join('\n'), 'UTF-8')
+    }
+}
+sourceSets.main.output.dir(bridgeFolder, builtBy: bridgeFiles)
+
+configurations {
+    fabricForTests
 }
 
 dependencies {
     implementation 'org.ow2.asm:asm-commons:9.11.1'
     implementation 'org.ow2.asm:asm-util:9.11.1'
+    // Only to compile against. On the player's machine it comes from Fabric directly.
+    bridgeCompileOnly 'net.fabricmc:fabric-loader:0.20.1'
+    bridgeCompileOnly 'net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7'
+    bridgeCompileOnly 'org.ow2.asm:asm-tree:9.11.1'
+    fabricForTests('net.fabricmc:fabric-loader:0.20.1') { transitive = false }
     testImplementation platform('org.junit:junit-bom:5.13.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -27,6 +69,9 @@ tasks.named('test') {
     useJUnitPlatform()
     environment 'LC_ALL', 'C.UTF-8' // some tests use folder names with letters outside English
     maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
+    def fabric = configurations.fabricForTests
+    inputs.files(fabric)
+    jvmArgumentProviders.add({ ["-Dtest.fabricLoader=${fabric.singleFile}"] } as CommandLineArgumentProvider)
     testLogging {
         events 'failed'
         exceptionFormat = 'full'

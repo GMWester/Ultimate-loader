@@ -193,4 +193,23 @@ class FolderRedirectTest {
         java.lang.reflect.Method file = oldForge("cpw/mods/fml/common/Loader").getMethod("file", File.class, String.class);
         assertEquals(new File("/game", "mods"), file.invoke(null, new File("/game"), "mods"));
     }
+
+    @Test
+    void settingsAreNotReadWhileClassesLoad() throws Exception {
+        // Old Forge checks every such read with a class that would have to be loaded first, which goes round in circles.
+        FolderRedirect redirect = new FolderRedirect();
+        tearDown();
+        ClassWriter cw = type("net/minecraftforge/fml/common/Loader", V1_8);
+        MethodVisitor mv = cw.visitMethod(ACC_PUBLIC | ACC_STATIC, "mods", "(Ljava/io/File;)Ljava/io/File;", null, null);
+        mv.visitCode();
+        mv.visitTypeInsn(NEW, "java/io/File");
+        mv.visitInsn(DUP);
+        mv.visitVarInsn(ALOAD, 0);
+        mv.visitLdcInsn("mods");
+        mv.visitMethodInsn(INVOKESPECIAL, "java/io/File", "<init>", "(Ljava/io/File;Ljava/lang/String;)V", false);
+        mv.visitInsn(ARETURN);
+        mv.visitMaxs(0, 0);
+        cw.visitEnd();
+        assertNotNull(redirect.transform(null, "net/minecraftforge/fml/common/Loader", null, null, cw.toByteArray()));
+    }
 }

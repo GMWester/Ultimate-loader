@@ -1,0 +1,140 @@
+package io.github.gmwester.ultimateloader.fabric;
+
+import io.github.gmwester.ultimateloader.host.Side;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+/** Fabric leaves out parts of a mod that are marked as being for the other side. Forge knows nothing of these marks. */
+final class OtherSide {
+    private static final String MARK = "Lnet/fabricmc/api/Environment;";
+    private static final String INTERFACE = "Lnet/fabricmc/api/EnvironmentInterface;";
+    private static final String INTERFACES = "Lnet/fabricmc/api/EnvironmentInterfaces;";
+
+    private OtherSide() {}
+
+    /** Returns the same array when there is nothing to leave out. */
+    static byte[] remove(byte[] content, Side side) {
+        String other = side == Side.CLIENT ? "SERVER" : "CLIENT";
+        ClassReader reader = new ClassReader(content);
+        Set<String> interfaces = new HashSet<>();
+        Set<String> members = new HashSet<>();
+        reader.accept(new Finder(other, interfaces, members), ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        if (interfaces.isEmpty() && members.isEmpty()) return content;
+        ClassWriter writer = new ClassWriter(0);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visit(int version, int access, String name, String signature, String superName, String[] all) {
+                List<String> left = new ArrayList<>();
+                for (String one : all == null ? new String[0] : all) {
+                    if (!interfaces.contains(one)) left.add(one);
+                }
+                super.visit(version, access, name, interfaces.isEmpty() ? signature : null, superName, left.toArray(new String[0]));
+            }
+
+            @Override
+            public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
+                return members.contains(name + " " + desc) ? null : super.visitField(access, name, desc, signature, value);
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                return members.contains(name + desc) ? null : super.visitMethod(access, name, desc, signature, exceptions);
+            }
+        }, 0);
+        return writer.toByteArray();
+    }
+
+    private static final class Finder extends ClassVisitor {
+        private final String other;
+        private final Set<String> interfaces;
+        private final Set<String> members;
+
+        Finder(String other, Set<String> interfaces, Set<String> members) {
+            super(Opcodes.ASM9);
+            this.other = other;
+            this.interfaces = interfaces;
+            this.members = members;
+        }
+
+        @Override
+        public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+            if (desc.equals(INTERFACE)) return new OneInterface();
+            if (!desc.equals(INTERFACES)) return null;
+            return new AnnotationVisitor(Opcodes.ASM9) {
+                @Override
+                public AnnotationVisitor visitArray(String name) {
+                    return new AnnotationVisitor(Opcodes.ASM9) {
+                        @Override
+                        public AnnotationVisitor visitAnnotation(String name, String desc) {
+                            return new OneInterface();
+                        }
+                    };
+                }
+            };
+        }
+
+        private final class OneInterface extends AnnotationVisitor {
+            private String side;
+            private String type;
+
+            OneInterface() {
+                super(Opcodes.ASM9);
+            }
+
+            @Override
+            public void visitEnum(String name, String desc, String value) {
+                side = value;
+            }
+
+            @Override
+            public void visit(String name, Object value) {
+                if (value instanceof Type) type = ((Type) value).getInternalName();
+            }
+
+            @Override
+            public void visitEnd() {
+                if (other.equals(side) && type != null) interfaces.add(type);
+            }
+        }
+
+        private AnnotationVisitor mark(String desc, String member) {
+            if (!desc.equals(MARK)) return null;
+            return new AnnotationVisitor(Opcodes.ASM9) {
+                @Override
+                public void visitEnum(String name, String desc, String value) {
+                    if (value.equals(other)) members.add(member);
+                }
+            };
+        }
+
+        @Override
+        public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
+            return new FieldVisitor(Opcodes.ASM9) {
+                @Override
+                public AnnotationVisitor visitAnnotation(String type, boolean visible) {
+                    return mark(type, name + " " + desc);
+                }
+            };
+        }
+
+        @Override
+        public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+            return new MethodVisitor(Opcodes.ASM9) {
+                @Override
+                public AnnotationVisitor visitAnnotation(String type, boolean visible) {
+                    return mark(type, name + desc);
+                }
+            };
+        }
+    }
+}

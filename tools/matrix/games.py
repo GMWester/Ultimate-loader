@@ -78,7 +78,8 @@ def download(game, what):
     if not entry:
         return None
     extension = "txt" if "mappings" in what else "jar"
-    return fetch(entry["url"], f"game/{game}/{what}.{extension}", entry["sha1"])
+    # Old descriptions name launcher.mojang.com. Mojang offers the same files here.
+    return fetch(entry["url"].replace("//launcher.mojang.com/", "//piston-data.mojang.com/"), f"game/{game}/{what}.{extension}", entry["sha1"])
 
 
 def java_for(game):
