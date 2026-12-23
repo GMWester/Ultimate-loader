@@ -22,6 +22,7 @@ public final class GameIndex {
     private final Map<String, ClassInfo> known = new HashMap<>();
     private final Set<String> missing = new HashSet<>();
     private Set<String> fixed = java.util.Collections.emptySet();
+    private Added added = new Added();
 
     /** Earlier sources win. Java's own classes are always included, after all of them. */
     public GameIndex(ClassSource... sources) {
@@ -31,6 +32,14 @@ public final class GameIndex {
     /** Marks classes that mixins cannot change on this host. */
     public void fix(Set<String> classes) {
         fixed = classes;
+    }
+
+    /** Takes into account what mods add to these classes. */
+    public synchronized GameIndex with(Added more) {
+        added.include(more);
+        known.clear();
+        missing.clear();
+        return this;
     }
 
     public boolean isFixed(String name) {
@@ -77,6 +86,7 @@ public final class GameIndex {
             if (info != null) break;
         }
         if (info == null) info = java(name);
+        if (info != null && added.interfaces().containsKey(name)) info = info.with(added.interfaces().get(name));
         if (info == null) missing.add(name);
         else known.put(name, info);
         return info;

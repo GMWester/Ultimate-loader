@@ -90,6 +90,7 @@ final class MixinRewriter {
     private Result result;
     private Rules rules;
     private Set<String> unwanted = Collections.emptySet();
+    private Map<String, byte[]> originals = Collections.emptyMap();
     private boolean adapted;
 
     MixinRewriter(String modId, NameMap names, GameIndex source, GameIndex host, Notes notes) {
@@ -140,6 +141,7 @@ final class MixinRewriter {
     Result rewrite(Collection<String> configs, Map<String, byte[]> classes, Map<String, byte[]> resources) {
         result = new Result();
         result.classes.putAll(classes);
+        originals = classes;
         Map<String, byte[]> made = new HashMap<>();
         calls = new CallHandlers(modId, shapes, made);
         result.resources.putAll(resources);
@@ -801,6 +803,7 @@ final class MixinRewriter {
             statics.put(method.name + method.desc, (method.access & ACC_STATIC) != 0);
             it.remove();
         }
+        inherited(node, fields, methods, statics);
         if (fields.isEmpty() && methods.isEmpty()) return;
         Map<String, MethodNode> bridges = new LinkedHashMap<>();
         for (MethodNode method : node.methods) {
@@ -874,6 +877,31 @@ final class MixinRewriter {
     }
 
     /** With several targets shadows have to stay, and take the new name of what they stand for. */
+    /** A mixin may come from another one, whose shadows are its own as well. */
+    private void inherited(ClassNode node, Set<String> fields, Map<String, String> methods, Map<String, Boolean> statics) {
+        Set<String> ownFields = new HashSet<>();
+        Set<String> ownMethods = new HashSet<>();
+        for (FieldNode field : node.fields) ownFields.add(field.name);
+        for (MethodNode method : node.methods) ownMethods.add(method.name + method.desc);
+        byte[] content = node.superName == null ? null : originals.get(node.superName);
+        for (int depth = 0; content != null && depth < 20; depth++) {
+            ClassNode parent = new ClassNode();
+            new ClassReader(content).accept(parent, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            for (FieldNode field : parent.fields) {
+                boolean shadow = find(field.visibleAnnotations, field.invisibleAnnotations, SHADOW) != null;
+                if (ownFields.add(field.name) && shadow) fields.add(field.name);
+            }
+            for (MethodNode method : parent.methods) {
+                AnnotationNode shadow = find(method.visibleAnnotations, method.invisibleAnnotations, SHADOW);
+                String key = method.name + method.desc;
+                if (!ownMethods.add(key) || shadow == null || methods.containsKey(key)) continue;
+                methods.put(key, withoutPrefix(method.name, value(shadow, "prefix")));
+                statics.put(key, (method.access & ACC_STATIC) != 0);
+            }
+            content = originals.get(parent.superName);
+        }
+    }
+
     private void nameShadows(Work work) {
         for (MethodNode method : work.node.methods) {
             if (!has(method, SHADOW)) continue;

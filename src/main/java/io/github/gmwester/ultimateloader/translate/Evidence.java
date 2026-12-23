@@ -1,5 +1,6 @@
 package io.github.gmwester.ultimateloader.translate;
 
+import io.github.gmwester.ultimateloader.game.Added;
 import io.github.gmwester.ultimateloader.game.ClassInfo;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
@@ -47,7 +48,7 @@ public final class Evidence {
     public static Set<String> missing(Path jar, GameIndex host, Predicate<String> exists, Set<String> open) {
         Set<String> missing = new TreeSet<>();
         try (JarSet mod = new JarSet(jar)) {
-            GameIndex all = new GameIndex(mod, host.asSource());
+            GameIndex all = new GameIndex(mod, host.asSource()).with(Added.by(java.util.Collections.singletonList(jar), true));
             for (String name : mod.names()) {
                 ClassReader reader = reader(mod, name);
                 if (reader == null) continue;

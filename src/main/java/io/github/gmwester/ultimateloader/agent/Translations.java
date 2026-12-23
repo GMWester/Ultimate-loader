@@ -2,6 +2,7 @@ package io.github.gmwester.ultimateloader.agent;
 
 import io.github.gmwester.ultimateloader.Main;
 import io.github.gmwester.ultimateloader.fabric.Bundle;
+import io.github.gmwester.ultimateloader.game.Added;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.game.JarSet;
 import io.github.gmwester.ultimateloader.game.Libraries;
@@ -40,14 +41,18 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -88,6 +93,10 @@ final class Translations {
     private final Fetcher fetcher = new Fetcher(Fetcher.defaultCache());
     private Path fabricLoader;
     private final Map<String, JarSet> apis = new HashMap<>();
+    /** What those add to the game's classes. */
+    private final Map<JarSet, Added> addedByApis = new HashMap<>();
+    /** All mods the player has, by every id they go by. */
+    private final Map<String, ModFile> others = new HashMap<>();
     private final StringBuilder surroundings = new StringBuilder();
     private GameIndex game;
 
@@ -231,6 +240,31 @@ final class Translations {
         }
     }
 
+    /** Tells which mods there are, because one may use what another adds to the game. */
+    void among(Collection<ModFile> all) {
+        for (ModFile file : all) {
+            for (ModInfo mod : file.identities()) {
+                others.putIfAbsent(mod.id, file);
+                for (String id : mod.provides) others.putIfAbsent(id, file);
+            }
+        }
+    }
+
+    /** The mods this one builds on, and those they build on. */
+    private Collection<ModFile> foundations(ModFile file) {
+        Map<String, ModFile> found = new TreeMap<>();
+        Deque<ModFile> next = new ArrayDeque<>(Collections.singletonList(file));
+        while (!next.isEmpty()) {
+            for (ModInfo mod : next.poll().identities()) {
+                for (ModInfo.Dependency needed : mod.depends) {
+                    ModFile there = others.get(needed.id);
+                    if (there != null && there != file && found.put(there.sha256(), there) == null) next.add(there);
+                }
+            }
+        }
+        return found.values();
+    }
+
     /** Ids of every mod that is there without translation. */
     Set<String> present() {
         return present;
@@ -288,7 +322,7 @@ final class Translations {
         // Fabric API itself is made of parts that call each other, and they all come along.
         if (mod.id.equals("fabric-api") || mod.id.equals("fabric")) return old;
         JarSet api = api(mod.loader, version);
-        return api == null ? old : new GameIndex(old.asSource(), api);
+        return api == null ? old : new GameIndex(old.asSource(), api).with(addedByApis.get(api));
     }
 
     /** Null when it cannot be had. */
@@ -308,7 +342,10 @@ final class Translations {
                 } else if (loader.isForgeLike()) {
                     jars.addAll(new LoaderApi(fetcher).jars(loader, version));
                 }
-                if (!jars.isEmpty()) api = new JarSet(jars);
+                if (!jars.isEmpty()) {
+                    api = new JarSet(jars);
+                    addedByApis.put(api, Added.by(jars, false));
+                }
             } catch (IOException e) {
                 // Less is known about what the mod uses then.
             }
@@ -341,14 +378,17 @@ final class Translations {
         if (game == null) {
             List<Path> jars = new ArrayList<>(nativeJars);
             jars.addAll(fabricJars);
-            game = HostClasses.of(host, universe, jars);
+            game = HostClasses.of(host, universe, jars).with(Added.by(jars, false));
         }
         return game;
     }
 
     Outcome translate(Decision decision) {
         ModFile file = decision.file();
-        String key = Files2.hash("SHA-256", (surroundings + " " + file.sha256()).getBytes(StandardCharsets.UTF_8)).substring(0, 32);
+        Collection<ModFile> foundations = foundations(file);
+        StringBuilder all = new StringBuilder(surroundings).append(' ').append(file.sha256());
+        for (ModFile needed : foundations) all.append(' ').append(needed.sha256());
+        String key = Files2.hash("SHA-256", all.toString().getBytes(StandardCharsets.UTF_8)).substring(0, 32);
         Path out = folder.resolve(key + ".jar");
         Path facts = folder.resolve(key + ".json");
         try {
@@ -357,7 +397,7 @@ final class Translations {
             // Damaged, so do it again.
         }
         try {
-            return work(decision, out, facts);
+            return work(decision, foundations, out, facts);
         } catch (MissingData e) {
             return Outcome.skipped(e.getMessage());
         } catch (ModTranslator.Unsuitable e) {
@@ -368,7 +408,7 @@ final class Translations {
         }
     }
 
-    private Outcome work(Decision decision, Path out, Path facts) throws IOException {
+    private Outcome work(Decision decision, Collection<ModFile> foundations, Path out, Path facts) throws IOException {
         ModInfo mod = decision.mod();
         Namespace from = Universe.namesAtRuntime(mod.loader, decision.madeFor());
         Namespace to = Universe.namesAtRuntime(host.loader, host.game);
@@ -378,7 +418,9 @@ final class Translations {
         if (api != null) names = new Chain(names, new AcrossLoaders(api.names(), game()));
         Rules rules = rules(decision.madeFor(), from, to, source);
         Notes notes = new Notes();
-        ModTranslator.Result result = new ModTranslator(host, game(), present).translate(decision.file(), mod, names, source, rules, out, notes);
+        List<Path> adding = new ArrayList<>(Collections.singletonList(decision.file().path()));
+        for (ModFile needed : foundations) adding.add(needed.path());
+        ModTranslator.Result result = new ModTranslator(host, game(), present).adding(Added.by(adding, true)).translate(decision.file(), mod, names, source, rules, out, notes);
         Status status = notes.hasLosses() ? Status.PARTIAL : Status.TRANSLATED;
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("status", status.name());

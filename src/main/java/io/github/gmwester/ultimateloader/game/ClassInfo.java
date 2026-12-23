@@ -37,6 +37,15 @@ public final class ClassInfo {
         return copy;
     }
 
+    /** The same class with more interfaces. */
+    ClassInfo with(java.util.Collection<String> more) {
+        List<String> all = new ArrayList<>(interfaces);
+        for (String one : more) {
+            if (!all.contains(one) && !one.equals(name)) all.add(one);
+        }
+        return all.size() == interfaces.size() ? this : under(name, superName, all);
+    }
+
     public static ClassInfo of(org.objectweb.asm.tree.ClassNode node) {
         ClassInfo info = new ClassInfo(node.name, node.access, node.superName, new ArrayList<>(node.interfaces));
         for (org.objectweb.asm.tree.MethodNode method : node.methods) info.addMethod(method.name, method.desc, method.access);

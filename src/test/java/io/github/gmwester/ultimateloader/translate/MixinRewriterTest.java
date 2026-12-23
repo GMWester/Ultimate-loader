@@ -294,4 +294,19 @@ class MixinRewriterTest extends MixinBench {
         java.util.Collections.sort(targets);
         assertEquals("[Lg/World;one()V , Lg/World;three()V g/World.one()V , Lg/World;two()V g/World.one()V ]", targets.toString());
     }
+
+    @Test
+    void aMixinHasWhatItsParentKnowsOfTheGame() {
+        oldGame = new String[] {"package g; public class World { protected int time; public int light() { return 1; } public void tick() { } }", "package g; public class Big extends World { public void grow() { } }"};
+        newGame = new String[] {"package g.level; public class World { protected int time; public int light() { return 1; } public void tick() { } }", "package g.level; public class Big extends World { public void grow() { } }"};
+        translate(null, IMPORTS + "@Mixin(g.World.class) public abstract class A { @Shadow protected int time; @Shadow public abstract int light(); @Inject(method = \"tick\", at = @At(\"HEAD\")) private void a(CallbackInfo ci) { light(); } }",
+                IMPORTS + "@Mixin(g.Big.class) public abstract class B extends A { @Inject(method = \"grow\", at = @At(\"HEAD\")) private void b(CallbackInfo ci) { time = light(); } }");
+        ClassNode b = node("mod/mixin/B");
+        StringBuilder all = new StringBuilder();
+        for (MethodNode method : b.methods) all.append(calls(method));
+        assertTrue(all.toString().contains("g/level/Big.light()I"), all.toString());
+        assertTrue(all.toString().contains("g/level/Big.time"), all.toString());
+        assertEquals(0, notes.count(Notes.Kind.CALL));
+        assertEquals(0, notes.count(Notes.Kind.FIELD));
+    }
 }

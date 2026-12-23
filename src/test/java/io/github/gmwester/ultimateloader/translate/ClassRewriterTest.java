@@ -17,6 +17,9 @@ class ClassRewriterTest {
     private String[] newGame = {};
     private Notes notes;
     private Rewritten result;
+    /** The game as the mod's author saw it, when that is more than the old game. */
+    private String[] seen;
+    private final io.github.gmwester.ultimateloader.game.Added added = new io.github.gmwester.ultimateloader.game.Added();
 
     private static ClassSource source(Map<String, byte[]> classes) {
         return new ClassSource() {
@@ -36,11 +39,11 @@ class ClassRewriterTest {
     private Object play(String... mod) throws Exception {
         Map<String, byte[]> before = Sources.compile(oldGame);
         Map<String, byte[]> after = Sources.compile(newGame);
-        Map<String, byte[]> classes = Sources.compile(before, mod);
+        Map<String, byte[]> classes = Sources.compile(seen == null ? before : Sources.compile(seen), mod);
         GameIndex from = new GameIndex(source(before));
         GameIndex host = new GameIndex(source(after));
         notes = new Notes();
-        result = new ClassRewriter("test", new AcrossNames(before.keySet(), from, after.keySet(), host), from, host, notes).rewrite(classes);
+        result = new ClassRewriter("test", new AcrossNames(before.keySet(), from, after.keySet(), host), from, host, notes).adding(added).rewrite(classes);
         Map<String, byte[]> all = new HashMap<>(after);
         all.putAll(result.classes);
         ClassLoader loader = new ClassLoader(null) {
@@ -272,5 +275,21 @@ class ClassRewriterTest {
             }
         }, 0);
         assertEquals("[time, tick, field_99, the f_12_]", texts.toString());
+    }
+
+    @Test
+    void whatMixinsAddToTheGameIsCalledRightThere() throws Exception {
+        String extra = "package mod; public interface Extra { default int extra(int more) { return 5 + more; } }";
+        oldGame = new String[] {"package g; public class Pos { public int y() { return 1; } }"};
+        seen = new String[] {extra, "package g; public class Pos implements mod.Extra { public int y() { return 1; } public int theirs() { return 0; } }"};
+        newGame = new String[] {"package g.core; public class Pos { public int y() { return 1; } }"};
+        added.give("g/Pos", "mod/Extra");
+        String mod = "package mod; public class Mod { public static Object run() { return \"\" + call(new g.Pos()); } static int call(g.Pos p) { return p.extra(2) + p.y(); } }";
+        // No mixin runs in this test, so the call fails. What matters is that it is still there.
+        assertThrows(Exception.class, () -> play(mod, extra));
+        assertEquals(0, notes.count(Notes.Kind.CALL), notes.details().toString());
+        added.give("g/Pos", "some/other/ModsInterface");
+        assertThrows(Exception.class, () -> play("package mod; public class Mod { public static Object run() { return new g.Pos().theirs(); } }", extra));
+        assertEquals(0, notes.count(Notes.Kind.CALL), notes.details().toString()); // the other mod may well have it
     }
 }

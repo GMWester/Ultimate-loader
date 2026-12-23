@@ -1,5 +1,6 @@
 package io.github.gmwester.ultimateloader.translate;
 
+import io.github.gmwester.ultimateloader.game.Added;
 import io.github.gmwester.ultimateloader.game.GameIndex;
 import io.github.gmwester.ultimateloader.host.Host;
 import io.github.gmwester.ultimateloader.link.NameMap;
@@ -51,6 +52,7 @@ public final class ModTranslator {
     private final Host host;
     private final GameIndex game;
     private final Collection<String> present;
+    private Added mixedIn = new Added();
 
     /**
      * @param game everything a mod can call on the host
@@ -60,6 +62,12 @@ public final class ModTranslator {
         this.host = host;
         this.game = game;
         this.present = present;
+    }
+
+    /** @param more what the mod and those it needs add to the game's classes, in the mod's own names */
+    public ModTranslator adding(Added more) {
+        mixedIn = more;
+        return this;
     }
 
     /**
@@ -88,7 +96,7 @@ public final class ModTranslator {
         for (ModInfo.MixinFile mixins : mod.mixins) configs.add(mixins.file);
         MixinRewriter.Result prepared = new MixinRewriter(mod.id, names, source, game, notes).rules(replacements)
                 .without(host.loader.isForgeLike() && mod.loader.isFabricLike() ? MixinRewriter.notOnForge() : Collections.<String>emptySet()).rewrite(configs, classes, others);
-        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).rename(prepared.renamed).rules(replacements).shims(prepared.shims).rewrite(prepared.classes);
+        Rewritten rewritten = new ClassRewriter(mod.id, names, source, game, notes).adding(mixedIn).rename(prepared.renamed).rules(replacements).shims(prepared.shims).rewrite(prepared.classes);
         others = prepared.resources;
         Map<String, byte[]> lowered = new JavaLevel(JavaLevel.running(), new GameIndex()).lower(rewritten.classes,
                 "ultimateloader/java/" + mod.id.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_") + "/");

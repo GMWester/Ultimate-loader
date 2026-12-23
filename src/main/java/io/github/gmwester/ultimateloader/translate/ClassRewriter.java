@@ -2,6 +2,7 @@ package io.github.gmwester.ultimateloader.translate;
 
 import static org.objectweb.asm.Opcodes.*;
 
+import io.github.gmwester.ultimateloader.game.Added;
 import io.github.gmwester.ultimateloader.game.ClassInfo;
 import io.github.gmwester.ultimateloader.game.ClassSource;
 import io.github.gmwester.ultimateloader.game.GameIndex;
@@ -79,6 +80,8 @@ public final class ClassRewriter extends Remapper {
     private final Set<String> open = new TreeSet<>();
 
     private Rules rules;
+    /** What mixins add to the game's classes, in the mod's own names. */
+    private Added mixedIn = new Added();
     private Map<String, String> renamed = java.util.Collections.emptyMap();
     private Set<String> own = new HashSet<>();
     /** The mod and its old game, in the mod's own names. */
@@ -106,6 +109,13 @@ public final class ClassRewriter extends Remapper {
         this.standIns = new StandIns(home, this);
         this.wide = new GameIndex(new OwnClasses(), host.asSource());
         this.shapes = new Shapes(wide, helper);
+    }
+
+    /** @param more what this mod and those it needs add to the game's classes, in the mod's own names */
+    ClassRewriter adding(Added more) {
+        mixedIn = more;
+        wide.with(more.under(names::cls));
+        return this;
     }
 
     /** Where a mod gets the classes this loader adds to it. */
@@ -168,7 +178,7 @@ public final class ClassRewriter extends Remapper {
                 return classes.keySet();
             }
         };
-        before = source == null ? new GameIndex(mod) : new GameIndex(mod, source.asSource());
+        before = (source == null ? new GameIndex(mod) : new GameIndex(mod, source.asSource())).with(mixedIn);
         Map<String, ClassNode> nodes = new LinkedHashMap<>();
         Map<String, byte[]> result = new LinkedHashMap<>();
         for (Map.Entry<String, byte[]> entry : classes.entrySet()) {
@@ -908,6 +918,23 @@ public final class ClassRewriter extends Remapper {
             return false;
         }
 
+        /** The mod's own interface that a class of the game gets this method from, or null. */
+        private String given(String owner, String member) {
+            if (mixedIn.interfaces().isEmpty()) return null;
+            for (ClassInfo above : before.lineage(owner)) {
+                if (above.methods.containsKey(member)) return above.isInterface() && own.contains(above.name) ? above.name : null;
+            }
+            return null;
+        }
+
+        /** A call to something a mixin adds to a class of the game. */
+        private Call onAdded(int opcode, String there, String method, String desc, boolean isInterface) {
+            ClassInfo info = wide.get(there);
+            boolean nowInterface = info == null ? isInterface : info.isInterface();
+            boolean direct = opcode == INVOKESTATIC || opcode == INVOKESPECIAL;
+            return new Call(direct ? opcode : nowInterface ? INVOKEINTERFACE : INVOKEVIRTUAL, there, method, desc, nowInterface, false);
+        }
+
         /** Where a call goes now. What comes back takes and gives exactly what the original did. */
         private Call resolve(int opcode, String owner, String method, String desc, boolean isInterface) {
             String newDesc = mapMethodDesc(desc);
@@ -917,8 +944,10 @@ public final class ClassRewriter extends Remapper {
             String mine = inside(owner, method + desc, true);
             if (mine != null) return new Call(opcode, owner, mapMethodName(mine, method, desc), newDesc, isInterface, false);
             boolean isStatic = opcode == INVOKESTATIC;
-            String from = outside(owner, method + desc, true);
             String there = opcode == INVOKESPECIAL && owner.equals(superName) ? newSuper : map(owner);
+            String given = given(owner, method + desc);
+            if (given != null) return onAdded(opcode, there, mapMethodName(given, method, desc), newDesc, isInterface);
+            String from = outside(owner, method + desc, true);
             if (GameIndex.isJavas(from)) return new Call(opcode, there, method, newDesc, isInterface, false);
             notes.used();
             map(from);
@@ -934,6 +963,10 @@ public final class ClassRewriter extends Remapper {
             if (found == null || found.isStatic() != isStatic) {
                 Call instead = opcode == INVOKESPECIAL ? null : instead(isStatic, there, from, method, desc, newDesc);
                 if (instead != null) return instead;
+            }
+            if (found == null && !isStatic && before.method(owner, method, desc) == null) {
+                // The old game did not have it either, so another mod adds it.
+                if (wide.method(there, method, newDesc) != null || !wide.isComplete(there)) return onAdded(opcode, there, method, newDesc, isInterface);
             }
             // A mixin's own type is gone once it is part of the game.
             String self = opcode != INVOKESPECIAL ? there : isMixin() ? OBJECT : name;

@@ -94,6 +94,9 @@ public final class Preparation {
             if (helper != null) asIs.add(ModReader.read(helper));
             translations = new Translations(host, Files.createDirectories(root.resolve("cache")), asIs);
         } while (lookAgain(decisions, translations::realVersion));
+        List<ModFile> all = new ArrayList<>();
+        for (Decision decision : decisions) all.add(decision.file());
+        translations.among(all);
         LastStart last = LastStart.of(host);
         last.learn(decisions);
         last.leaveOut(decisions);
