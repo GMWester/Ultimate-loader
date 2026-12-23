@@ -261,6 +261,24 @@ class MixinRewriterTest extends MixinBench {
     }
 
     @Test
+    void whatReliesOnAPartThatDoesNotFitGoesWithIt() {
+        translate(null, IMPORTS + "@Mixin(g.World.class) public class A { private String seen; private int count; private boolean on; private String start = \"x\"; private String kept;"
+                + " @Inject(method = \"rain\", at = @At(\"HEAD\")) private void fill(CallbackInfo ci) { Runnable r = () -> { seen = \"a\"; count = 4; }; r.run(); on = true; start = \"b\"; kept = \"c\"; }"
+                + " @Inject(method = \"light\", at = @At(\"HEAD\")) private void reads(int x, CallbackInfo ci) { use(); }"
+                + " private void use() { System.out.println(seen.length()); }"
+                + " @Inject(method = \"light\", at = @At(\"HEAD\")) private void counts(int x, CallbackInfo ci) { System.out.println(count); }"
+                + " @Inject(method = \"light\", at = @At(\"HEAD\")) private void keeps(int x, CallbackInfo ci) { kept = \"d\"; }"
+                + " @Inject(method = \"light\", at = @At(\"RETURN\")) private void asks(int x, CallbackInfo ci) { if (seen != null) System.out.println(on + start + kept.length()); seen = null; } }");
+        ClassNode a = node("mod/mixin/A");
+        assertFalse(has(a, "fill"));
+        assertFalse(has(a, "reads"), "it would read nothing");
+        assertFalse(has(a, "counts"));
+        assertTrue(has(a, "keeps") && has(a, "asks"), "these can do without");
+        assertEquals(3, notes.count(Notes.Kind.MIXIN));
+        assertTrue(notes.toString().contains("seen"), notes.toString());
+    }
+
+    @Test
     void theJavaLevelIsOneTheHostKnows() {
         String mixin = IMPORTS + "@Mixin(g.World.class) public class A { @Inject(method = \"light\", at = @At(\"HEAD\")) private void b(int x, CallbackInfo ci) {} }";
         level = "JAVA_25";

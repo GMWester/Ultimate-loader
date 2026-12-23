@@ -408,6 +408,7 @@ final class MixinRewriter {
             return true;
         }
         if (only != null) shadows(work, only);
+        Set<String> filled = filled(node);
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
             MethodNode method = it.next();
             if (only != null && isAccessor(method)) {
@@ -446,10 +447,94 @@ final class MixinRewriter {
             }
         }
         node.methods.addAll(added);
+        if (dropped(work, filled) && unwanted.contains("whole " + name)) {
+            result.classes.remove(name);
+            return false;
+        }
         startValues(work);
         if (only == null) nameShadows(work);
         put(node);
         return true;
+    }
+
+    /** Takes out the parts that read what was only filled in by parts that are gone. */
+    private boolean dropped(Work work, Set<String> filled) {
+        boolean any = false;
+        for (boolean again = true; again; ) {
+            again = false;
+            Set<String> empty = new HashSet<>(filled);
+            empty.removeAll(filled(work.node));
+            if (empty.isEmpty()) break;
+            for (MethodNode method : new ArrayList<>(work.node.methods)) {
+                if (injector(method) == null && !has(method, OVERWRITE)) continue;
+                String field = read(work.node, method, empty);
+                if (field == null) continue;
+                because("what fills " + field + " does not fit");
+                work.drop(method.name + method.desc);
+                work.node.methods.remove(method);
+                any = again = true;
+            }
+        }
+        return any;
+    }
+
+    /** The mixin's own fields that get their content from what it adds to the game, and have no value from the start. */
+    private static Set<String> filled(ClassNode node) {
+        Set<String> fields = new HashSet<>();
+        for (FieldNode field : node.fields) {
+            if (!field.desc.equals("Z") && find(field.visibleAnnotations, field.invisibleAnnotations, SHADOW) == null) fields.add(field.name);
+        }
+        Set<MethodNode> used = new HashSet<>();
+        for (MethodNode method : node.methods) {
+            if ((method.access & ACC_PRIVATE) == 0 || injector(method) != null) reach(node, method, used);
+        }
+        Set<String> filled = new HashSet<>();
+        Set<String> start = new HashSet<>();
+        for (MethodNode method : node.methods) {
+            if (!method.name.startsWith("<") && !used.contains(method)) continue;
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn.getOpcode() != PUTFIELD && insn.getOpcode() != PUTSTATIC || !((FieldInsnNode) insn).owner.equals(node.name)) continue;
+                if (method.name.startsWith("<")) start.add(((FieldInsnNode) insn).name);
+                else if (insn.getPrevious() == null || insn.getPrevious().getOpcode() != ACONST_NULL) filled.add(((FieldInsnNode) insn).name);
+            }
+        }
+        filled.retainAll(fields);
+        filled.removeAll(start);
+        return filled;
+    }
+
+    /** One of these fields that a method reads without asking whether there is anything in it. */
+    private static String read(ClassNode node, MethodNode from, Set<String> fields) {
+        Set<MethodNode> used = new HashSet<>();
+        reach(node, from, used);
+        for (MethodNode method : used) {
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn.getOpcode() != GETFIELD && insn.getOpcode() != GETSTATIC) continue;
+                FieldInsnNode field = (FieldInsnNode) insn;
+                AbstractInsnNode next = insn.getNext();
+                boolean asked = next != null && (next.getOpcode() == IFNULL || next.getOpcode() == IFNONNULL);
+                if (!asked && field.owner.equals(node.name) && fields.contains(field.name)) return field.name;
+            }
+        }
+        return null;
+    }
+
+    /** A method and all others of its class that it leads to. */
+    private static void reach(ClassNode node, MethodNode from, Set<MethodNode> used) {
+        if (!used.add(from)) return;
+        Set<String> called = new HashSet<>();
+        for (AbstractInsnNode insn : from.instructions) {
+            if (insn instanceof MethodInsnNode && ((MethodInsnNode) insn).owner.equals(node.name)) {
+                called.add(((MethodInsnNode) insn).name + ((MethodInsnNode) insn).desc);
+            } else if (insn instanceof InvokeDynamicInsnNode) {
+                for (Object argument : ((InvokeDynamicInsnNode) insn).bsmArgs) {
+                    if (argument instanceof Handle && ((Handle) argument).getOwner().equals(node.name)) called.add(((Handle) argument).getName() + ((Handle) argument).getDesc());
+                }
+            }
+        }
+        for (MethodNode method : node.methods) {
+            if (called.contains(method.name + method.desc)) reach(node, method, used);
+        }
     }
 
     /** Newer Mixins let one handler have several places where older ones take exactly one. Writes it the host's way, with a copy for each place. */

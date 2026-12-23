@@ -447,6 +447,7 @@ public final class ClassRewriter extends Remapper {
                         if (!newInterfaces.contains(there)) newInterfaces.add(there);
                     } else if (!itf && OBJECT.equals(newSuper)) {
                         newSuper = there;
+                        if (info.isFinal()) open.add(there);
                     } else {
                         notes.add(Notes.Kind.CLASS, i);
                     }

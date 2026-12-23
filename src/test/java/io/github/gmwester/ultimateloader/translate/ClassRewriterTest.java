@@ -71,6 +71,19 @@ class ClassRewriterTest {
     }
 
     @Test
+    void anInterfaceThatIsAClosedClassNowIsOpenedForTheModsOwn() throws Exception {
+        oldGame = new String[] {"package g; public interface Reader { String read(); }", "package g; public class Game { public static String use(Reader r) { return r.read(); } }"};
+        newGame = new String[] {"package g; public class Reader { private final String how; public Reader(String how) { this.how = how; } public String read() { return how; } }",
+                "package g; public class Game { public static String use(Reader r) { return r.read(); } }"};
+        String mod = "package mod; public class Mod implements g.Reader { public String read() { return \"mine\"; } public static Object run() { return g.Game.use(new Mod()); } }";
+        assertEquals("mine", play(mod));
+        assertFalse(result.open.contains("g/Reader"));
+        newGame[0] = newGame[0].replace("public class", "public final class");
+        assertThrows(IncompatibleClassChangeError.class, () -> play(mod), "nothing opens it in this test");
+        assertTrue(result.open.contains("g/Reader"), result.open.toString());
+    }
+
+    @Test
     void newArgumentsAreFilledIn() throws Exception {
         oldGame = new String[] {"package g; public class World { public String set(String what, int where) { return what + where; } public static int id(String s) { return s.length(); } }"};
         newGame = new String[] {"package g; public class World { public String set(String what, int where, int flags, World w) { return what + where + flags + (w == null); } public static long id(int salt, String s) { return s.length() + salt; } }"};
