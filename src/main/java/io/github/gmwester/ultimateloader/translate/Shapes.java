@@ -152,6 +152,9 @@ final class Shapes {
             mv.visitLdcInsn(to);
             mv.visitMethodInsn(Opcodes.INVOKESTATIC, helper, "as", "(Ljava/lang/Object;Ljava/lang/Class;)Ljava/lang/Object;", false);
             mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
+        } else if (!to.getDescriptor().equals("Ljava/lang/Object;")) {
+            // Java would load both classes to see that this is fine, and one of them may be missing on this side.
+            mv.visitTypeInsn(Opcodes.CHECKCAST, to.getInternalName());
         }
     }
 

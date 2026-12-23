@@ -582,6 +582,25 @@ client/rendering/v1/BlockRenderLayerMap.putBlock -> nothing
 client/rendering/v1/BlockRenderLayerMap.putBlocks -> nothing
 
 # ---------------------------------------------------------------- Forge and NeoForge
+# Work that mods put off until it can be done one after the other, until 1.20.4
+class net/neoforged/fml/ModLoadingStage -> shims/LoadingStage
+class net/minecraftforge/fml/ModLoadingStage -> shims/LoadingStage
+class net/neoforged/fml/DeferredWorkQueue -> shims/WorkQueue
+class net/minecraftforge/fml/DeferredWorkQueue -> shims/WorkQueue
+default shims/LoadingStage -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.CONSTRUCT -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.COMMON_SETUP -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.SIDED_SETUP -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.ENQUEUE_IMC -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.PROCESS_IMC -> shims/LoadingStage.any()
+net/neoforged/fml/ModLoadingStage.COMPLETE -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.CONSTRUCT -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.COMMON_SETUP -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.SIDED_SETUP -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.ENQUEUE_IMC -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.PROCESS_IMC -> shims/LoadingStage.any()
+net/minecraftforge/fml/ModLoadingStage.COMPLETE -> shims/LoadingStage.any()
+skip dev/nyon/klf/MinecraftVersionCompatibility.findIncompatibility
 guard net/neoforged/bus/api/IEventBus.register(Object)
 guard net/neoforged/bus/api/IEventBus.addListener
 guard net/minecraftforge/eventbus/api/IEventBus.register(Object)

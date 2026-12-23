@@ -18,6 +18,8 @@ class RulesTest {
     @TempDir Path dir;
     private Notes notes;
     private java.util.Set<String> open;
+    /** A class the host does not have when the mod runs. */
+    private String hidden;
 
     private Object play(String[] oldGame, String[] newGame, String rules, String mod) throws Exception {
         return play(oldGame, newGame, rules, mod, new Shims(new HashMap<>()));
@@ -35,6 +37,7 @@ class RulesTest {
         Rewritten rewritten = new ClassRewriter("t", new AcrossNames(oldJar.names(), from, newJar.names(), host), from, host, notes = new Notes()).rules(parsed)
                 .rewrite(Sources.compile(before, mod));
         all.putAll(rewritten.classes);
+        all.remove(hidden);
         open = rewritten.open;
         ClassLoader loader = new ClassLoader(null) {
             @Override
@@ -260,5 +263,31 @@ class RulesTest {
         assertEquals("fine", play(new String[] {"package net.fabricmc.fabric.api; public interface Handler { void on(); }", "package net.fabricmc.fabric.api; public class Net { public static void add(Handler h) {} }"},
                 new String[] {"package net.fabricmc.fabric.api; public class Net { }"}, "",
                 "public class Mod { public static Object run() { net.fabricmc.fabric.api.Net.add(() -> {}); return \"fine\"; } }"));
+    }
+
+    @Test
+    void whatIsGoneCanHaveADefault() throws Exception {
+        assertEquals("quietquietnull", play(new String[] {"package g; public class Event { public String s = \"old\"; }", "package g; public class Gone { public static Event E = new Event(); }",
+                        "package g; public class Here { public static Event E = new Event(); public static String S = \"s\"; }"},
+                new String[] {"package g; public class Event { public String s; public static Event quiet() { Event e = new Event(); e.s = \"quiet\"; return e; } }", "package g; public class Here { }"},
+                "default Event -> Event.quiet()\n", "public class Mod { public static Object run() { return g.Gone.E.s + g.Here.E.s + g.Here.S; } }"));
+    }
+
+    @Test
+    void aModThatOnlyRefusesOtherVersionsIsNotAsked() throws Exception {
+        String[] game = {"package g; public class A { public static int one() { return 1; } }"};
+        assertEquals("fine", play(game, game, "skip Mod.check\n", "public class Mod { static Object check(int n) { if (n == 1) throw new IllegalStateException(\"unsupported\"); return n; }"
+                + " public static Object run() { return check(g.A.one()) == null ? \"fine\" : \"asked\"; } }"));
+    }
+
+    @Test
+    void helpersDoNotMakeJavaLookForClassesOfTheOtherSide() throws Exception {
+        // A class that mentions something only the client has still loads on a server, as long as Java need not know what it is.
+        String[] before = {"package g; public class Being { }", "package g; public class Self extends Being { public String name() { return \"n\"; } }", "package g; public class Client { public static Self self; }"};
+        String[] after = {"package g; public class Being { }", "package g; public class Self extends Being { }", "package g; public class Client { public static Self self; }",
+                "package g; public class Names { public static String of(Being b) { return \"now\"; } }"};
+        String mod = "public class Mod { static String client() { return g.Client.self.name(); } public static Object run() { return \"server\"; } }";
+        hidden = "g/Self";
+        assertEquals("server", play(before, after, "Self.name() -> Names.of(Being)\n", mod));
     }
 }

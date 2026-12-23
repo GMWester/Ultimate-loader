@@ -80,6 +80,8 @@ public final class ClassRewriter extends Remapper {
     private final Set<String> open = new TreeSet<>();
 
     private Rules rules;
+    private static final java.util.regex.Pattern LOADERS = java.util.regex.Pattern.compile("net/neoforged/|net/minecraftforge/|net/fabricmc/(?:api|fabric|loader)/|cpw/mods/");
+    private Set<String> loaderParts;
     /** What mixins add to the game's classes, in the mod's own names. */
     private Added mixedIn = new Added();
     private Map<String, String> renamed = java.util.Collections.emptyMap();
@@ -243,7 +245,26 @@ public final class ClassRewriter extends Remapper {
     /** Whether a class belonged to something else the mod was made with, such as an old Fabric API, and is not here. */
     private boolean isLostLibrary(String name, String there) {
         return source != null && name.equals(there) && !name.startsWith("net/minecraft/") && !name.startsWith("com/mojang/")
-                && !GameIndex.isJavas(name) && !standIns.isStandIn(name) && host.get(name) == null && source.get(name) != null;
+                && !GameIndex.isJavas(name) && !standIns.isStandIn(name) && host.get(name) == null && (source.get(name) != null || isLoaders(name));
+    }
+
+    /** Whether a class can only have come from a part of a mod loader that the host has as well. */
+    private boolean isLoaders(String name) {
+        if (!LOADERS.matcher(name).lookingAt()) return false;
+        if (loaderParts == null) {
+            loaderParts = new HashSet<>();
+            for (String one : host.asSource().names()) {
+                if (LOADERS.matcher(one).lookingAt()) loaderParts.add(part(one));
+            }
+        }
+        return loaderParts.contains(part(name));
+    }
+
+    /** The first three folders of a class. */
+    private static String part(String name) {
+        int end = 0;
+        for (int i = 0; i < 3 && end >= 0; i++) end = name.indexOf('/', end + 1);
+        return end < 0 ? name : name.substring(0, end);
     }
 
     /** Whether a rule names another class for one that is gone. Its members are looked for there under the same names. */
@@ -476,6 +497,9 @@ public final class ClassRewriter extends Remapper {
             }
             super.visitEnd();
             for (MethodNode method : node.methods) findLater(method);
+            for (MethodNode method : node.methods) {
+                if (rules != null && rules.isSkipped(name + "." + method.name) && (method.access & (ACC_ABSTRACT | ACC_NATIVE)) == 0) skip(method);
+            }
             for (MethodNode method : new ArrayList<>(node.methods)) {
                 Change handler = change(method);
                 // What Java adds to connect two shapes of a method only calls the real one, and Mixin wants to recognise it.
@@ -485,6 +509,17 @@ public final class ClassRewriter extends Remapper {
             }
             dropHandlers();
             if (!added.isEmpty() && itf && (node.version & 0xFFFF) <= NEWEST_CLASS_WITHOUT_STATIC_INTERFACE_METHODS) node.version = V1_8;
+        }
+
+        /** Leaves nothing of a method that is only there to refuse other versions. */
+        private void skip(MethodNode method) {
+            method.instructions.clear();
+            method.tryCatchBlocks.clear();
+            method.localVariables = null;
+            Type result = Type.getReturnType(method.desc);
+            Shapes.empty(method, result);
+            method.visitInsn(result.getOpcode(IRETURN));
+            notes.remark("It says that it does not support this version, and was made to try anyway.");
         }
 
         /** Event buses refuse a class altogether when one of its handlers is for an event that cannot happen. */

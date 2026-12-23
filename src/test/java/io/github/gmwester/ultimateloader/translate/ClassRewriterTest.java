@@ -292,4 +292,15 @@ class ClassRewriterTest {
         assertThrows(Exception.class, () -> play("package mod; public class Mod { public static Object run() { return new g.Pos().theirs(); } }", extra));
         assertEquals(0, notes.count(Notes.Kind.CALL), notes.details().toString()); // the other mod may well have it
     }
+
+    @Test
+    void aLoadersClassThatNobodyKnowsGetsAStandIn() throws Exception {
+        oldGame = new String[] {"package net.neoforged.fml; public class Mods { public static String all() { return \"all\"; } }"};
+        seen = new String[] {oldGame[0], "package net.neoforged.fml; public class Display { public Display(String s) { } public String text() { return \"t\"; } }",
+                "package other.mod; public class Api { public static int two() { return 2; } }"};
+        newGame = oldGame;
+        assertEquals("allnull", play("package mod; public class Mod { public static Object run() { return net.neoforged.fml.Mods.all() + new net.neoforged.fml.Display(\"x\").text(); } }"));
+        // Other mods are not the loader's business. They may be there or not, and mods look first.
+        assertThrows(Exception.class, () -> play("package mod; public class Mod { public static Object run() { return other.mod.Api.two(); } }"));
+    }
 }

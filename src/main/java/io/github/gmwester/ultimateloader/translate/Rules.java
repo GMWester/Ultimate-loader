@@ -101,6 +101,8 @@ public final class Rules {
         }
     }
 
+    private final Set<String> skipped = new java.util.HashSet<>();
+
     private Rules() {}
 
     /** How many of them take part between these two games. */
@@ -144,6 +146,10 @@ public final class Rules {
             Side after = new Side(newShort, now, toNew, rules.shims);
             if (rule.startsWith("guard ")) {
                 for (Use use : resolve(rule.substring(6).trim(), before, number)) rules.guarded.add(use.owner + "." + use.name + use.desc);
+                continue;
+            }
+            if (rule.startsWith("skip ")) {
+                rules.skipped.add(rule.substring(5).trim());
                 continue;
             }
             if (rule.startsWith("default ")) {
@@ -322,6 +328,11 @@ public final class Rules {
     }
 
     /** Whether the host may turn a call down with an exception that should not stop the game. */
+    /** Whether a mod's own method, written {@code class.method}, does nothing but refuse versions it does not know. */
+    boolean isSkipped(String method) {
+        return skipped.contains(method);
+    }
+
     boolean isGuarded(String owner, String name, String desc) {
         return guarded.contains(owner + "." + name + desc);
     }

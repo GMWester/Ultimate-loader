@@ -380,6 +380,7 @@ public final class ModReader {
         manifestMixins(mod);
         String rules = manifest.get("FMLAT");
         if (rules != null) mod.accessRules = "META-INF/" + rules.trim().split("\\s+")[0];
+        mod.nestedJars.addAll(nested(zip)); // newer files may have an old description as well
         found.add(mod);
     }
 
