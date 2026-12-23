@@ -52,6 +52,8 @@ abstract class MixinBench {
 
     String[] oldGame;
     String[] newGame;
+    /** What the mod was made with, when that is another Mixin than the host's. */
+    String[] theirs = ANNOTATIONS;
     Set<String> unwanted = java.util.Collections.emptySet();
     String level = "JAVA_8";
     /** Rules like those that come with the loader, for these games. */
@@ -91,12 +93,11 @@ abstract class MixinBench {
         Map<String, byte[]> after = new TreeMap<>(Sources.compile(newGame));
         after.putAll(library);
         Map<String, byte[]> all = new TreeMap<>(before);
-        all.putAll(library);
+        all.putAll(Sources.compile(theirs));
         Map<String, byte[]> mod = Sources.compile(all, mixins);
         GameIndex from = new GameIndex(source(all));
         GameIndex host = new GameIndex(source(after));
         host.fix(fixed);
-        all.putAll(library);
         NameMap names = new AcrossNames(before.keySet(), from, after.keySet(), host);
         notes = new Notes();
         Map<String, byte[]> resources = new TreeMap<>();

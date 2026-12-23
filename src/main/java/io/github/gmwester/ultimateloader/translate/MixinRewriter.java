@@ -409,6 +409,7 @@ final class MixinRewriter {
         }
         for (MethodNode method : new ArrayList<>(node.methods)) {
             if (unwanted.contains("both " + node.name + "." + method.name)) both(node, method);
+            places(node, method);
         }
         List<MethodNode> added = new ArrayList<>();
         for (Iterator<MethodNode> it = node.methods.iterator(); it.hasNext(); ) {
@@ -428,6 +429,42 @@ final class MixinRewriter {
         if (only == null) nameShadows(work);
         put(node);
         return true;
+    }
+
+    /** Newer Mixins let one handler have several places where older ones take exactly one. Writes it the host's way, with a copy for each place. */
+    private void places(ClassNode node, MethodNode handler) {
+        AnnotationNode injector = injector(handler);
+        ClassInfo kind = injector == null ? null : host.get(Type.getType(injector.desc).getInternalName());
+        Object places = injector == null ? null : value(injector, "at");
+        if (kind == null || !(places instanceof List) || !takesOne(kind, "at")) return;
+        List<?> all = (List<?>) places;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            MethodNode copy = handler;
+            if (i > 0) {
+                copy = new MethodNode(handler.access, Unique.prefix(modId, node.name) + handler.name + "$" + i, handler.desc, handler.signature, handler.exceptions.toArray(new String[0]));
+                handler.accept(copy);
+                node.methods.add(copy);
+            }
+            AnnotationNode own = injector(copy);
+            AnnotationNode place = (AnnotationNode) list(value(own, "at")).get(i);
+            set(own, "at", place);
+            if (!takesOne(kind, "slice")) continue;
+            // With one place there is one part of the method to look in, and it needs no name.
+            Object wanted = value(place, "slice");
+            AnnotationNode part = null;
+            for (Object slice : list(value(own, "slice"))) {
+                Object id = value((AnnotationNode) slice, "id");
+                if ((id == null ? "" : id).equals(wanted == null ? "" : wanted)) part = (AnnotationNode) slice;
+            }
+            if (part != null) set(part, "id", null);
+            set(place, "slice", null);
+            set(own, "slice", part);
+        }
+    }
+
+    private static boolean takesOne(ClassInfo annotation, String key) {
+        List<MemberInfo> known = annotation.methodsNamed(key);
+        return known.size() == 1 && !known.get(0).desc.startsWith("()[");
     }
 
     /** Has a handler that gives another list add to the one it is given instead. */

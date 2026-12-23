@@ -274,4 +274,24 @@ class MixinRewriterTest extends MixinBench {
         translate(null, mixin);
         assertEquals("JAVA_17", config.get("compatibilityLevel"));
     }
+
+    @Test
+    void placesAreWrittenTheWayTheHostsMixinWantsThem() {
+        theirs = ANNOTATIONS.clone();
+        for (int i = 0; i < theirs.length; i++) theirs[i] = theirs[i].replace("Redirect { String[] method(); At at();", "Redirect { String[] method(); At[] at();");
+        oldGame = new String[] {"package g; public class World { public void tick() { one(); two(); three(); } public void one() {} public void two() {} public void three() {} }"};
+        newGame = oldGame;
+        translate(null, IMPORTS + "@Mixin(g.World.class) public class A {"
+                + " @Redirect(method = \"tick\", at = @At(value = \"INVOKE\", target = \"Lg/World;one()V\")) private void a(g.World w) { }"
+                + " @Redirect(method = \"tick\", at = {@At(value = \"INVOKE\", target = \"Lg/World;two()V\"), @At(value = \"INVOKE\", target = \"Lg/World;three()V\")}) private void b(g.World w) { w.one(); } }");
+        List<String> targets = new java.util.ArrayList<>();
+        for (MethodNode method : node("mod/mixin/A").methods) {
+            if (method.name.equals("<init>")) continue;
+            Object at = value(annotation(method, "Redirect"), "at");
+            assertTrue(at instanceof AnnotationNode, method.name + " has " + at);
+            targets.add(value((AnnotationNode) at, "target") + " " + calls(method));
+        }
+        java.util.Collections.sort(targets);
+        assertEquals("[Lg/World;one()V , Lg/World;three()V g/World.one()V , Lg/World;two()V g/World.one()V ]", targets.toString());
+    }
 }
