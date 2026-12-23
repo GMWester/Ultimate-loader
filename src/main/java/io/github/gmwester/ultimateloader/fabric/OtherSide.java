@@ -14,16 +14,20 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
-/** Fabric leaves out parts of a mod that are marked as being for the other side. Forge knows nothing of these marks. */
-final class OtherSide {
-    private static final String MARK = "Lnet/fabricmc/api/Environment;";
+/**
+ * Loaders leave out parts of a mod that are marked as being for the other side. Forge knows nothing of
+ * Fabric's marks, and newer versions of NeoForge do not even follow their own in mods.
+ */
+public final class OtherSide {
+    private static final java.util.Set<String> MARKS = new HashSet<>(java.util.Arrays.asList("Lnet/fabricmc/api/Environment;", "Lnet/minecraftforge/api/distmarker/OnlyIn;",
+            "Lnet/neoforged/api/distmarker/OnlyIn;", "Lnet/minecraftforge/fml/relauncher/SideOnly;", "Lcpw/mods/fml/relauncher/SideOnly;"));
     private static final String INTERFACE = "Lnet/fabricmc/api/EnvironmentInterface;";
     private static final String INTERFACES = "Lnet/fabricmc/api/EnvironmentInterfaces;";
 
     private OtherSide() {}
 
     /** Returns the same array when there is nothing to leave out. */
-    static byte[] remove(byte[] content, Side side) {
+    public static byte[] remove(byte[] content, Side side) {
         String other = side == Side.CLIENT ? "SERVER" : "CLIENT";
         ClassReader reader = new ClassReader(content);
         Set<String> interfaces = new HashSet<>();
@@ -108,11 +112,11 @@ final class OtherSide {
         }
 
         private AnnotationVisitor mark(String desc, String member) {
-            if (!desc.equals(MARK)) return null;
+            if (!MARKS.contains(desc)) return null;
             return new AnnotationVisitor(Opcodes.ASM9) {
                 @Override
                 public void visitEnum(String name, String desc, String value) {
-                    if (value.equals(other)) members.add(member);
+                    if (value.replace("DEDICATED_", "").equals(other)) members.add(member);
                 }
             };
         }

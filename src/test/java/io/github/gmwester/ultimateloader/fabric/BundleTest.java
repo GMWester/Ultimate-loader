@@ -176,6 +176,12 @@ class BundleTest {
         assertEquals("[interface java.lang.Cloneable]", Arrays.toString(type.getInterfaces()));
         assertEquals("[public int a.A.s]", Arrays.toString(type.getDeclaredFields()));
         assertEquals("[public void a.A.both()]", Arrays.toString(type.getDeclaredMethods()));
+        String[] forge = {"package net.neoforged.api.distmarker; public enum Dist { CLIENT, DEDICATED_SERVER }", "package net.neoforged.api.distmarker; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface OnlyIn { Dist value(); }",
+                "package a; import net.neoforged.api.distmarker.*; public class C { @OnlyIn(Dist.CLIENT) public void c() {} @OnlyIn(Dist.DEDICATED_SERVER) public void s() {} }"};
+        byte[] marked = Sources.compile(forge).get("a/C");
+        String left = new String(OtherSide.remove(marked, Side.SERVER), StandardCharsets.ISO_8859_1);
+        assertEquals(1, io.github.gmwester.ultimateloader.game.ClassInfo.read(OtherSide.remove(marked, Side.SERVER)).methodsNamed("s").size(), left);
+        assertEquals(0, io.github.gmwester.ultimateloader.game.ClassInfo.read(OtherSide.remove(marked, Side.SERVER)).methodsNamed("c").size());
         byte[] plain = compile("package a; public class B { }").get("a/B");
         assertSame(plain, OtherSide.remove(plain, Side.SERVER));
     }

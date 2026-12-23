@@ -26,6 +26,7 @@ public final class Evidence {
     private static final Pattern SRG_ID = Pattern.compile("(?:[mf]_\\d+_|(?:func|field)_\\d+_[A-Za-z]+_?)");
     private static final int FIELD = 9;
     private static final int INTERFACE_METHOD = 11;
+    private static final int NAME_AND_TYPE = 12;
 
     private Evidence() {}
 
@@ -111,15 +112,36 @@ public final class Evidence {
 
     /** Fabric's ids for everything of the game that the mod mentions. */
     public static Set<String> ids(Path jar) {
-        return ids(jar, ID, false);
+        return ids(jar, ID);
     }
 
-    /** Forge's ids for methods and fields, which its mods used until 1.20.4. */
+    /** Forge's ids for methods and fields, which its mods used until 1.20.4. Later mods may still have some in texts, so only code counts. */
     public static Set<String> srgIds(Path jar) {
-        return ids(jar, SRG_ID, true);
+        final Set<String> ids = new HashSet<>();
+        try (JarSet mod = new JarSet(jar)) {
+            for (String name : mod.names()) {
+                ClassReader reader = reader(mod, name);
+                if (reader == null) continue;
+                char[] buffer = new char[reader.getMaxStringLength()];
+                for (int i = 1; i < reader.getItemCount(); i++) {
+                    int at = reader.getItem(i);
+                    if (at == 0 || reader.readByte(at - 1) != NAME_AND_TYPE) continue;
+                    String member = reader.readUTF8(at, buffer);
+                    if (SRG_ID.matcher(member).matches()) ids.add(member);
+                }
+                reader.accept(new org.objectweb.asm.ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public org.objectweb.asm.MethodVisitor visitMethod(int access, String method, String desc, String signature, String[] exceptions) {
+                        if (SRG_ID.matcher(method).matches()) ids.add(method);
+                        return null;
+                    }
+                }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
+        }
+        return ids;
     }
 
-    private static Set<String> ids(Path jar, Pattern pattern, boolean whole) {
+    private static Set<String> ids(Path jar, Pattern pattern) {
         Set<String> ids = new HashSet<>();
         try (JarSet mod = new JarSet(jar)) {
             for (String name : mod.names()) {
@@ -131,10 +153,7 @@ public final class Evidence {
                     if (at == 0 || reader.readByte(at - 1) != 1) continue;
                     // The text itself starts after its tag and length.
                     Matcher m = pattern.matcher(utf8(reader, at));
-                    if (whole ? m.matches() : m.find()) {
-                        do ids.add(m.group());
-                        while (!whole && m.find());
-                    }
+                    while (m.find()) ids.add(m.group());
                 }
             }
         }

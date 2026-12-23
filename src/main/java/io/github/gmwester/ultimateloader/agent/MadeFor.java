@@ -17,6 +17,8 @@ import java.util.Set;
 final class MadeFor {
     /** Looking at a version costs a download when it is the first time. */
     private static final int MOST = 5;
+    /** Versions that many mods were made for. One of them is close to any other. */
+    private static final List<String> USUAL = java.util.Arrays.asList("1.21.1", "1.20.1", "1.21.11", "1.20.4", "1.21.4", "1.19.2", "1.18.2", "1.16.5", "1.20.6", "1.21.8", "26.2", "26.4.1", "26.1.2", "1.19.4", "1.12.2");
 
     private final Universe universe;
 
@@ -31,7 +33,7 @@ final class MadeFor {
     McVersion find(ModFile file, ModInfo mod, McVersion planned, McVersion not) throws MissingData {
         Set<String> ids = mod.loader.isFabricLike() ? Evidence.ids(file.path()) : Evidence.srgIds(file.path());
         Namespace names = ids.isEmpty() ? Namespace.MOJANG : mod.loader.isFabricLike() ? Namespace.INTERMEDIARY : Namespace.SRG;
-        List<McVersion> claimed = mod.game.isUnknown() ? new ArrayList<McVersion>() : mod.game.releases();
+        List<McVersion> claimed = mod.game.releases();
         List<McVersion> possible = possible(mod, names, ids, claimed);
         // A mod that uses nothing of the game with a name to go by gives no clue.
         if (possible.isEmpty() && !ids.isEmpty()) possible = possible(mod, names, ids, Releases.all());
@@ -43,6 +45,10 @@ final class MadeFor {
         for (McVersion hint : Origin.hints(file.fileName(), mod.version)) {
             if (possible.contains(hint) && !likely.contains(hint)) likely.add(hint);
         }
+        for (String usual : mod.game.isUnknown() ? USUAL : new ArrayList<String>()) {
+            McVersion version = McVersion.parse(usual);
+            if (possible.contains(version) && !likely.contains(version)) likely.add(version);
+        }
         McVersion earliest = mod.loader.isFabricLike() ? Origin.earliest(ids) : null;
         for (McVersion version : possible) {
             if (likely.size() < MOST && !likely.contains(version) && (earliest == null || version.compareTo(earliest) >= 0)) likely.add(version);
@@ -50,7 +56,7 @@ final class MadeFor {
         McVersion best = null;
         int fewest = Integer.MAX_VALUE;
         for (McVersion version : likely) {
-            int absent = ids.isEmpty() ? Evidence.missing(file.path(), universe.game(version, names)).size() : universe.absentIds(version, names, ids);
+            int absent = ids.isEmpty() ? Evidence.missing(file.path(), universe.game(version, names), name -> false).size() : universe.absentIds(version, names, ids);
             if (absent < fewest) {
                 best = version;
                 fewest = absent;

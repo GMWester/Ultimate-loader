@@ -42,4 +42,13 @@ class MadeForTest {
     void whatUsesNothingOfTheGameGivesNoClue() throws Exception {
         assertEquals("1.21.11", find("META-INF/mods.toml", toml("[1.20.1,)"), "package x; class X { }", "", "1.21.11"));
     }
+
+    @Test
+    void aModThatDoesNotSayWhatItIsForIsLookedAt() throws Exception {
+        String plain = "modLoader=\"javafml\"\n[[mods]]\nmodId=\"m\"\n";
+        assertEquals("1.20.1", find("META-INF/mods.toml", plain, "package net.minecraft.world; public class Level { public void m_1_(int i, long l) {} }",
+                "void a(net.minecraft.world.Level l) { l.m_1_(1, 2); }", "26.1"));
+        assertEquals("1.21.11", find("META-INF/mods.toml", plain, "package net.minecraft.world; public class Level { public void set(int i, long l) {} }",
+                "void a(net.minecraft.world.Level l) { l.set(1, 2); }", "26.1"));
+    }
 }
